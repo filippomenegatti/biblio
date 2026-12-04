@@ -124,15 +124,18 @@ let found = [];
 async function doSearch(q) {
   q = q.trim(); if (!q) return;
   $('#search-q').value = q; $('#add-msg').textContent = 'Cerco…'; $('#results').innerHTML = '';
-  const errs = [];
-  const run = (n, fn) => fn(q).catch(e => { errs.push(`${n}: ${e.name === 'TimeoutError' ? 'timeout' : e.message}`); return []; });
-  const [g, o] = await Promise.all([run('Google Books', gbSearch), run('Open Library', olSearch)]);
-  const res = g.concat(o);
-  const seen = new Set(); found = res.filter(x => { const k = x.isbn || x.title + x.publisher + x.year; if (seen.has(k)) return false; seen.add(k); return true; });
-  $('#add-msg').textContent = found.length ? 'Scegli l’edizione da aggiungere:' : 'Nessun risultato' + (errs.length ? ' (' + errs.join('; ') + ')' : '') + '. Prova con altre parole, l’ISBN, o aggiungi a mano.';
-  $('#results').innerHTML = found.map((x, i) => `<li data-i="${i}">${x.cover ? `<img src="${esc(x.cover)}" alt="" onerror="this.outerHTML='<div class=ph></div>'">` : '<div class="ph"></div>'}
-    <div><div class="t">${esc(x.title)}</div><div class="s">${esc(x.authors.join(', '))}</div>
-    <div class="s">${esc([x.publisher, x.year, x.lang, x.pages && x.pages + ' pp.', x.isbn].filter(Boolean).join(' · '))}</div></div></li>`).join('');
+  const errs = [], seen = new Set(); found = [];
+  const run = (n, fn) => fn(q).catch(e => { errs.push(`${n}: ${e.name === 'TimeoutError' ? 'timeout' : e.message}`); return []; })
+    .then(r => { for (const x of r) { const k = x.isbn || x.title + x.publisher + x.year; if (!seen.has(k)) { seen.add(k); found.push(x); } } show(false); });
+  const show = done => {
+    $('#add-msg').textContent = found.length ? 'Scegli l’edizione da aggiungere:' + (done ? '' : ' (altre fonti in caricamento…)')
+      : done ? 'Nessun risultato' + (errs.length ? ' (' + errs.join('; ') + ')' : '') + '. Prova con altre parole, l’ISBN, o aggiungi a mano.' : 'Cerco…';
+    $('#results').innerHTML = found.map((x, i) => `<li data-i="${i}">${x.cover ? `<img src="${esc(x.cover)}" alt="" onerror="this.outerHTML='<div class=ph></div>'">` : '<div class="ph"></div>'}
+      <div><div class="t">${esc(x.title)}</div><div class="s">${esc(x.authors.join(', '))}</div>
+      <div class="s">${esc([x.publisher, x.year, x.lang, x.pages && x.pages + ' pp.', x.isbn].filter(Boolean).join(' · '))}</div></div></li>`).join('');
+  };
+  await Promise.all([run('Google Books', gbSearch), run('Open Library', olSearch)]);
+  show(true);
 }
 $('#search-form').onsubmit = e => { e.preventDefault(); stopScan(); doSearch($('#search-q').value); };
 $('#results').onclick = e => {
