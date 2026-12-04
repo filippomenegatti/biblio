@@ -15,6 +15,8 @@
   <h1>Biblio</h1>
   <span id="count" class="muted"></span>
   <span class="grow"></span>
+  <button id="btn-sel" class="ghost" title="Seleziona più libri">☑</button>
+  <button id="btn-stats" class="ghost" title="Riepilogo">▤</button>
   <button id="btn-sync" class="ghost" title="Sincronizzazione e dati">⚙︎</button>
   <button id="btn-add" class="primary">+ Aggiungi</button>
 </header>
@@ -25,6 +27,7 @@
   <div class="row">
     <select id="f-shelf"></select>
     <select id="f-tag"></select>
+    <button id="btn-view" class="ghost" title="Cambia vista">Vista: griglia</button>
     <select id="f-sort">
       <option value="added">Più recenti</option>
       <option value="title">Titolo</option>
@@ -36,6 +39,8 @@
 </section>
 
 <main id="grid" class="grid"></main>
+<div id="selbar" class="selbar" hidden><span id="sel-n"></span><span class="grow"></span>
+  <button id="sel-all" class="ghost">Tutti</button><button id="sel-edit" class="primary">Modifica</button><button id="sel-cancel" class="ghost">Annulla</button></div>
 <p id="empty" class="empty" hidden>Nessun libro. Premi “+ Aggiungi” per cercare per titolo, ISBN o foto.</p>
 
 <!-- Aggiunta -->
@@ -48,12 +53,21 @@
     </form>
     <div class="row tools">
       <button id="btn-scan" class="ghost">▥ Scansiona codice</button>
+      <button id="btn-batch" class="ghost">▥▥ Scansione multipla</button>
       <label class="ghost btn">📷 Foto copertina
         <input id="photo" type="file" accept="image/*" capture="environment" hidden>
       </label>
       <button id="btn-manual" class="ghost">✎ Manuale</button>
     </div>
     <video id="video" playsinline hidden></video>
+    <div id="batch-box" class="fields" hidden>
+      <div class="row">
+        <label class="grow">Scaffale per tutti<input id="b-shelf" list="dl-shelves" placeholder="opzionale"></label>
+        <label class="grow">Tag per tutti<input id="b-tag" list="dl-tags" placeholder="opzionale"></label>
+      </div>
+      <ul id="queue" class="results"></ul>
+      <div class="row"><button id="b-save" class="primary">Aggiungi alla libreria</button><button id="b-stop" class="ghost">Annulla</button></div>
+    </div>
     <p id="add-msg" class="muted"></p>
     <ul id="results" class="results"></ul>
   </div>
@@ -117,6 +131,25 @@
     </div>
     <p id="s-msg" class="muted"></p>
   </div>
+</dialog>
+
+<!-- Modifica in blocco -->
+<dialog id="dlg-bulk">
+  <form method="dialog" class="dlg-head"><h2 id="bulk-head">Modifica</h2><button class="ghost" value="x">✕</button></form>
+  <form id="bulk-form" class="dlg-body fields">
+    <label>Stato<select name="status"><option value="">(non cambiare)</option><option value="toread">Da leggere</option><option value="reading">In lettura</option><option value="read">Letto</option></select></label>
+    <label>Aggiungi agli scaffali (virgola)<input name="addShelves" list="dl-shelves"></label>
+    <label>Aggiungi tag (virgola)<input name="addTags" list="dl-tags"></label>
+    <label>Togli dagli scaffali (virgola)<input name="delShelves" list="dl-shelves"></label>
+    <label>Togli tag (virgola)<input name="delTags" list="dl-tags"></label>
+    <div class="row end"><button type="button" id="bulk-del" class="danger">Elimina i selezionati</button><span class="grow"></span><button class="primary">Applica</button></div>
+  </form>
+</dialog>
+
+<!-- Riepilogo -->
+<dialog id="dlg-stats">
+  <form method="dialog" class="dlg-head"><h2>Riepilogo</h2><button class="ghost" value="x">✕</button></form>
+  <div id="stats" class="dlg-body"></div>
 </dialog>
 
 <div id="toast" class="toast" hidden></div>

@@ -41,3 +41,21 @@ dialog::backdrop{background:#000b}
 #video{width:100%;border-radius:12px;background:#000;max-height:50vh}
 .toast{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--fg);color:#111;padding:10px 16px;border-radius:99px;z-index:50;font-size:.9rem}
 code{background:var(--card);padding:1px 5px;border-radius:5px}
+
+.book.sel{outline:3px solid var(--acc)}.book.sel::after{content:"✓";position:absolute;top:6px;right:8px;background:var(--acc);color:#1a1405;border-radius:99px;width:22px;height:22px;display:flex;align-items:center;justify-content:center;font-weight:700;z-index:2}
+.book{position:relative}
+.selbar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:center;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);z-index:20}
+.shelves{display:grid;gap:22px}.shelf h3{margin:0 0 8px;font-size:1rem}.shelf h3 span{color:var(--mut);font-weight:400;font-size:.85rem}
+.plank{display:flex;gap:2px;align-items:flex-end;flex-wrap:wrap;padding:0 6px;border-bottom:10px solid #5a4330;min-height:60px}
+.spine{display:flex;align-items:center;justify-content:center;border-radius:3px 3px 0 0;cursor:pointer;color:#fff;font-size:.72rem;font-weight:600;overflow:hidden;position:relative;border:0;padding:6px 0;box-shadow:inset 0 0 0 1px #0004;text-shadow:0 1px 2px #0008}
+.spine span{writing-mode:vertical-rl;max-height:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transform:rotate(180deg)}
+.spine.reading{border-top:5px solid var(--acc)}.spine.read::after{content:"✓";position:absolute;bottom:3px;font-size:.7rem}
+.spine.sel{outline:3px solid var(--acc);z-index:2}
+.stat-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}.stat b{display:block;font-size:1.5rem;color:var(--acc)}
+.bars{display:flex;gap:4px;align-items:flex-end;height:80px}.bars div{flex:1;background:var(--acc);border-radius:3px 3px 0 0;min-height:2px;position:relative}
+.bars-l{display:flex;gap:4px;font-size:.65rem;color:var(--mut)}.bars-l span{flex:1;text-align:center}
+.stats-h{margin:14px 0 6px;font-size:.9rem;color:var(--mut)}
+.q-x{margin-left:auto;align-self:center}
+[hidden]{display:none!important}
+.top button{white-space:nowrap;padding:8px 10px}#count{white-space:nowrap}@media(max-width:430px){#count{display:none}}

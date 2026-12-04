@@ -7,6 +7,7 @@ let books = load(KEY, []);           // include tombstone {id, deleted:true, upd
 let cfg = load(CFG, { token: '', gist: '', gkey: '' });
 const f = { q: '', status: '', shelf: '', tag: '', sort: 'added' };
 let editing = null;
+let view = load('biblio.view', 'grid'), selecting = false; const sel = new Set();
 
 const save = () => { localStorage.setItem(KEY, JSON.stringify(books)); render(); };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -40,10 +41,30 @@ function render() {
   }[f.sort];
   r.sort(cmp);
   $('#empty').hidden = r.length > 0;
-  $('#grid').innerHTML = r.map(b => `<article class="book" data-id="${b.id}">
+  shown = r;
+  $('#btn-view').textContent = 'Vista: ' + (view === 'grid' ? 'griglia' : 'scaffale');
+  const g = $('#grid');
+  if (view === 'shelf') {
+    g.className = 'shelves';
+    const groups = new Map();
+    for (const b of r) for (const k of (b.shelves?.length ? b.shelves : ['Senza scaffale'])) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
+    const keys = [...groups.keys()].sort((a, b) => a === 'Senza scaffale' ? 1 : b === 'Senza scaffale' ? -1 : a.localeCompare(b, 'it'));
+    g.innerHTML = keys.map(k => `<section class="shelf"><h3>${esc(k)} <span>${groups.get(k).length}</span></h3><div class="plank">${groups.get(k).map(spine).join('')}</div></section>`).join('');
+  } else {
+    g.className = 'grid';
+    g.innerHTML = r.map(b => `<article class="book ${sel.has(b.id) ? 'sel' : ''}" data-id="${b.id}">
     <div class="cv">${b.status !== 'toread' ? `<span class="badge ${b.status}">${STATUS[b.status]}</span>` : ''}${esc(b.title)}${b.cover ? `<img loading="lazy" src="${esc(b.cover)}" alt="" onerror="this.remove()">` : ''}</div>
     <div class="meta"><div class="t">${esc(b.title)}</div><div class="a">${esc((b.authors || []).join(', '))}</div>
     ${b.rating ? `<div class="stars">${'★'.repeat(b.rating)}${'☆'.repeat(5 - b.rating)}</div>` : ''}</div></article>`).join('');
+  }
+  $('#selbar').hidden = !selecting;
+  $('#sel-n').textContent = sel.size + ' selezionati';
+}
+let shown = [];
+function spine(b) {
+  let h = 0; for (const c of b.title) h = (h * 31 + c.charCodeAt(0)) % 360;
+  const pg = Math.min(+b.pages || 300, 900), ht = 120 + Math.round(pg / 900 * 70), w = 24 + Math.round(pg / 900 * 24);
+  return `<button class="spine ${b.status} ${sel.has(b.id) ? 'sel' : ''}" data-id="${b.id}" title="${esc(b.title)}" style="height:${ht}px;width:${w}px;background:hsl(${h} 35% 32%)"><span>${esc(b.title)}</span></button>`;
 }
 function fillSel(sel, all, opts, key) {
   const el = $(sel); el.innerHTML = `<option value="">${all}</option>` + opts.map(o => `<option ${f[key] === o ? 'selected' : ''}>${esc(o)}</option>`).join('');
@@ -53,7 +74,11 @@ $('#f-shelf').onchange = e => { f.shelf = e.target.value; render(); };
 $('#f-tag').onchange = e => { f.tag = e.target.value; render(); };
 $('#f-sort').onchange = e => { f.sort = e.target.value; render(); };
 $('#status-chips').onclick = e => { const b = e.target.closest('[data-s]'); if (b) { f.status = b.dataset.s; render(); } };
-$('#grid').onclick = e => { const a = e.target.closest('.book'); if (a) openBook(a.dataset.id); };
+$('#grid').onclick = e => {
+  const a = e.target.closest('.book,.spine'); if (!a) return;
+  if (selecting) { sel.has(a.dataset.id) ? sel.delete(a.dataset.id) : sel.add(a.dataset.id); render(); } else openBook(a.dataset.id);
+};
+$('#btn-view').onclick = () => { view = view === 'grid' ? 'shelf' : 'grid'; localStorage.setItem('biblio.view', JSON.stringify(view)); render(); };
 
 /* ---------- scheda libro ---------- */
 function openBook(id, draft) {
@@ -137,7 +162,7 @@ async function doSearch(q) {
   await Promise.all([run('Google Books', gbSearch), run('Open Library', olSearch)]);
   show(true);
 }
-$('#search-form').onsubmit = e => { e.preventDefault(); stopScan(); doSearch($('#search-q').value); };
+$('#search-form').onsubmit = e => { e.preventDefault(); endBatch(); doSearch($('#search-q').value); };
 $('#results').onclick = e => {
   const li = e.target.closest('li'); if (!li) return;
   const x = found[+li.dataset.i];
@@ -145,8 +170,8 @@ $('#results').onclick = e => {
   if (dup && !confirm('Hai già questa edizione. Aggiungerla di nuovo?')) return;
   openBook(null, { id: uid(), ...x, status: 'toread', rating: 0, shelves: [], tags: [], added: new Date().toISOString(), updated: new Date().toISOString() });
 };
-$('#btn-add').onclick = () => { $('#results').innerHTML = ''; $('#add-msg').textContent = ''; $('#search-q').value = ''; $('#dlg-add').showModal(); };
-$('#dlg-add').addEventListener('close', stopScan);
+$('#btn-add').onclick = () => { endBatch(); $('#results').innerHTML = ''; $('#add-msg').textContent = ''; $('#search-q').value = ''; $('#dlg-add').showModal(); };
+$('#dlg-add').addEventListener('close', endBatch);
 $('#btn-manual').onclick = () => openBook(null, { id: uid(), title: '', authors: [], status: 'toread', rating: 0, shelves: [], tags: [], added: new Date().toISOString() });
 
 /* ---------- codice a barre ---------- */
@@ -174,7 +199,7 @@ async function detectorFor() {
     } catch { return null; }
   };
 }
-$('#btn-scan').onclick = async () => {
+async function startScan(onCode, hint) {
   const msg = $('#add-msg'); msg.textContent = 'Avvio fotocamera…';
   try {
     const detect = await detectorFor();
@@ -182,21 +207,57 @@ $('#btn-scan').onclick = async () => {
     try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
     const v = $('#video'); v.muted = true; v.srcObject = stream; v.hidden = false; await v.play(); scanning = true;
     const how = 'BarcodeDetector' in window ? 'nativo' : 'ZXing';
-    const base = 'Inquadra il codice a barre sul retro del libro, ben a fuoco e con buona luce. ';
-    msg.textContent = base + `(lettore ${how})`;
+    const base = hint + ' (lettore ' + how + ') ';
+    msg.textContent = base;
     while (scanning) {
       let code = null;
       try { code = await detect(v); } catch (err) { msg.textContent = 'Errore lettore: ' + err.message; }
-      if (code && isIsbn(code)) { stopScan(); toast('ISBN ' + code); return doSearch(code); }
-      if (code) msg.textContent = base + `Letto ${code}, ma non è un ISBN: cerca il codice che inizia con 978 o 979.`;
+      if (code && isIsbn(code)) { if (onCode(code.replace(/[-\s]/g, '')) === 'stop') return; }
+      else if (code) msg.textContent = base + `Letto ${code}, ma non è un ISBN: cerca il codice che inizia con 978 o 979.`;
       await new Promise(r => setTimeout(r, 200));
     }
   } catch (e) { stopScan(); msg.textContent = 'Fotocamera non disponibile: ' + e.message; }
+}
+$('#btn-scan').onclick = () => { endBatch(); startScan(code => { stopScan(); toast('ISBN ' + code); doSearch(code); return 'stop'; }, 'Inquadra il codice a barre sul retro del libro, ben a fuoco e con buona luce.'); };
+
+/* ---------- scansione multipla ---------- */
+let queue = [];
+const renderQueue = () => {
+  $('#queue').innerHTML = queue.map((x, i) => `<li data-q="${i}">${x.cover ? `<img src="${esc(x.cover)}" alt="" onerror="this.outerHTML='<div class=ph></div>'">` : '<div class="ph"></div>'}
+    <div><div class="t">${esc(x.title)}</div><div class="s">${esc([(x.authors || []).join(', '), x.publisher, x.year, x.isbn].filter(Boolean).join(' · '))}</div></div>
+    <button type="button" class="ghost q-x" data-rm="${i}">✕</button></li>`).join('');
+  $('#b-save').textContent = `Aggiungi ${queue.filter(x => !x.loading).length} libri alla libreria`;
+};
+function endBatch() { stopScan(); queue = []; $('#batch-box').hidden = true; }
+$('#btn-batch').onclick = () => {
+  queue = []; $('#results').innerHTML = ''; $('#batch-box').hidden = false; renderQueue();
+  startScan(async code => {
+    if (queue.some(x => x.isbn === code)) return;
+    navigator.vibrate?.(80);
+    const it = { isbn: code, title: 'Cerco ' + code + '…', loading: true }; queue.push(it); renderQueue();
+    let r = await gbSearch(code).catch(() => []);
+    if (!r.length) r = await olSearch(code).catch(() => []);
+    delete it.loading; Object.assign(it, r[0] || { title: 'ISBN ' + code + ' (da completare)', authors: [] }, { isbn: code });
+    renderQueue();
+  }, 'Scansiona un libro dopo l’altro: ogni ISBN finisce in coda qui sotto.');
+};
+$('#queue').onclick = e => { const x = e.target.closest('[data-rm]'); if (x) { queue.splice(+x.dataset.rm, 1); renderQueue(); } };
+$('#b-stop').onclick = endBatch;
+$('#b-save').onclick = () => {
+  const shelves = list($('#b-shelf').value), tags = list($('#b-tag').value), now = new Date().toISOString();
+  let n = 0, dup = 0;
+  for (const x of queue) {
+    if (x.loading) continue;
+    if (live().some(b => b.isbn === x.isbn)) { dup++; continue; }
+    const { loading, ...d } = x;
+    books.push({ id: uid(), ...d, authors: d.authors || [], status: 'toread', rating: 0, shelves, tags, added: now, updated: now }); n++;
+  }
+  endBatch(); save(); $('#dlg-add').close(); toast(`${n} libri aggiunti` + (dup ? `, ${dup} già presenti` : '')); autoSync();
 };
 
 /* ---------- foto copertina (codice a barre, poi OCR) ---------- */
 $('#photo').onchange = async e => {
-  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return; endBatch();
   const msg = $('#add-msg'); $('#results').innerHTML = '';
   const img = new Image(); img.src = URL.createObjectURL(file); await img.decode();
   try {
@@ -265,6 +326,57 @@ $('#btn-syncnow').onclick = async () => {
   catch (e) { $('#s-msg').textContent = 'Errore: ' + e.message; }
 };
 let st; function autoSync() { if (!cfg.token || !cfg.gist) return; clearTimeout(st); st = setTimeout(() => sync().catch(e => toast('Sync: ' + e.message)), 1500); }
+
+/* ---------- selezione e modifica in blocco ---------- */
+$('#btn-sel').onclick = () => { selecting = !selecting; sel.clear(); render(); };
+$('#sel-cancel').onclick = () => { selecting = false; sel.clear(); render(); };
+$('#sel-all').onclick = () => { if (sel.size === shown.length) sel.clear(); else shown.forEach(b => sel.add(b.id)); render(); };
+$('#sel-edit').onclick = () => {
+  if (!sel.size) return toast('Seleziona almeno un libro');
+  $('#bulk-head').textContent = `Modifica ${sel.size} libri`; $('#bulk-form').reset(); $('#dlg-bulk').showModal();
+};
+$('#bulk-form').onsubmit = e => {
+  e.preventDefault(); const el = e.target.elements, now = new Date().toISOString();
+  const addS = list(el.addShelves.value), addT = list(el.addTags.value), delS = list(el.delShelves.value), delT = list(el.delTags.value);
+  for (const b of books) if (sel.has(b.id) && !b.deleted) {
+    if (el.status.value) { b.status = el.status.value; if (b.status === 'read' && !b.finished) b.finished = now.slice(0, 10); }
+    b.shelves = [...new Set([...(b.shelves || []), ...addS])].filter(x => !delS.includes(x));
+    b.tags = [...new Set([...(b.tags || []), ...addT])].filter(x => !delT.includes(x));
+    b.updated = now;
+  }
+  const n = sel.size; selecting = false; sel.clear(); save(); $('#dlg-bulk').close(); toast(`${n} libri modificati`); autoSync();
+};
+$('#bulk-del').onclick = () => {
+  if (!confirm(`Eliminare ${sel.size} libri?`)) return;
+  const now = new Date().toISOString();
+  for (const b of books) if (sel.has(b.id)) Object.assign(b, { deleted: true, updated: now });
+  selecting = false; sel.clear(); save(); $('#dlg-bulk').close(); autoSync();
+};
+
+/* ---------- riepilogo ---------- */
+const MONTHS = ['G', 'F', 'M', 'A', 'M', 'G', 'L', 'A', 'S', 'O', 'N', 'D'];
+function topN(arr, n = 5) { const m = {}; arr.forEach(k => m[k] = (m[k] || 0) + 1); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, n); }
+$('#btn-stats').onclick = () => {
+  const all = live(), yr = new Date().getFullYear(), read = all.filter(b => b.status === 'read');
+  const thisYear = read.filter(b => (b.finished || '').startsWith(yr));
+  const perMonth = Array(12).fill(0); thisYear.forEach(b => perMonth[+b.finished.slice(5, 7) - 1]++);
+  const mx = Math.max(1, ...perMonth), rated = read.filter(b => b.rating);
+  const list2 = (t, rows) => rows.length ? `<h3 class="stats-h">${t}</h3>` + rows.map(([k, v]) => `<div class="row" style="justify-content:space-between"><span>${esc(k)}</span><b>${v}</b></div>`).join('') : '';
+  $('#stats').innerHTML = `<div class="stat-grid">
+    <div class="stat"><b>${all.length}</b>libri in libreria</div>
+    <div class="stat"><b>${thisYear.length}</b>letti nel ${yr}</div>
+    <div class="stat"><b>${thisYear.reduce((a, b) => a + (+b.pages || 0), 0)}</b>pagine lette nel ${yr}</div>
+    <div class="stat"><b>${rated.length ? (rated.reduce((a, b) => a + b.rating, 0) / rated.length).toFixed(1) : '—'}</b>voto medio</div>
+    <div class="stat"><b>${all.filter(b => b.status === 'toread').length}</b>da leggere</div>
+    <div class="stat"><b>${all.filter(b => b.status === 'reading').length}</b>in lettura</div></div>
+    <h3 class="stats-h">Letti per mese nel ${yr} (serve la data “Finito il”)</h3>
+    <div class="bars">${perMonth.map(v => `<div style="height:${v / mx * 100}%" title="${v}"></div>`).join('')}</div>
+    <div class="bars-l">${MONTHS.map(m => `<span>${m}</span>`).join('')}</div>
+    ${list2('Autori più presenti', topN(all.flatMap(b => b.authors || [])))}
+    ${list2('Scaffali', topN(all.flatMap(b => b.shelves || []), 8))}
+    ${list2('Lingue', topN(all.map(b => b.lang).filter(Boolean)))}`;
+  $('#dlg-stats').showModal();
+};
 
 render();
 if (cfg.token && cfg.gist) sync().catch(() => {});
