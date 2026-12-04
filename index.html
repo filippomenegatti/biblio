@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14110f">
+<title>Biblio</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Biblio</h1>
+  <span id="count" class="muted"></span>
+  <span class="grow"></span>
+  <button id="btn-sync" class="ghost" title="Sincronizzazione e dati">⚙︎</button>
+  <button id="btn-add" class="primary">+ Aggiungi</button>
+</header>
+
+<section class="filters">
+  <input id="q" type="search" placeholder="Cerca in libreria…">
+  <div class="chips" id="status-chips"></div>
+  <div class="row">
+    <select id="f-shelf"></select>
+    <select id="f-tag"></select>
+    <select id="f-sort">
+      <option value="added">Più recenti</option>
+      <option value="title">Titolo</option>
+      <option value="author">Autore</option>
+      <option value="rating">Voto</option>
+      <option value="year">Anno</option>
+    </select>
+  </div>
+</section>
+
+<main id="grid" class="grid"></main>
+<p id="empty" class="empty" hidden>Nessun libro. Premi “+ Aggiungi” per cercare per titolo, ISBN o foto.</p>
+
+<!-- Aggiunta -->
+<dialog id="dlg-add">
+  <form method="dialog" class="dlg-head"><h2>Aggiungi libro</h2><button class="ghost" value="x">✕</button></form>
+  <div class="dlg-body">
+    <form id="search-form" class="row">
+      <input id="search-q" placeholder="Titolo, autore o ISBN" autocomplete="off" required>
+      <button class="primary">Cerca</button>
+    </form>
+    <div class="row tools">
+      <button id="btn-scan" class="ghost">▥ Scansiona codice</button>
+      <label class="ghost btn">📷 Foto copertina
+        <input id="photo" type="file" accept="image/*" capture="environment" hidden>
+      </label>
+      <button id="btn-manual" class="ghost">✎ Manuale</button>
+    </div>
+    <video id="video" playsinline hidden></video>
+    <p id="add-msg" class="muted"></p>
+    <ul id="results" class="results"></ul>
+  </div>
+</dialog>
+
+<!-- Dettaglio / modifica -->
+<dialog id="dlg-book">
+  <form method="dialog" class="dlg-head"><h2 id="book-head">Libro</h2><button class="ghost" value="x">✕</button></form>
+  <form id="book-form" class="dlg-body fields">
+    <div class="cover-row"><img id="f-cover-img" alt=""><div class="fields grow">
+      <label>Titolo<input name="title" required></label>
+      <label>Autori (separati da virgola)<input name="authors"></label>
+    </div></div>
+    <div class="row">
+      <label class="grow">ISBN<input name="isbn" inputmode="numeric"></label>
+      <label class="grow">Anno<input name="year" inputmode="numeric"></label>
+      <label class="grow">Pagine<input name="pages" inputmode="numeric"></label>
+    </div>
+    <div class="row">
+      <label class="grow">Editore<input name="publisher"></label>
+      <label class="grow">Lingua<input name="lang"></label>
+    </div>
+    <label>URL copertina<input name="cover"></label>
+    <div class="row">
+      <label class="grow">Stato
+        <select name="status">
+          <option value="toread">Da leggere</option>
+          <option value="reading">In lettura</option>
+          <option value="read">Letto</option>
+        </select></label>
+      <label class="grow">Voto
+        <select name="rating"><option value="0">—</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+      <label class="grow">Finito il<input name="finished" type="date"></label>
+    </div>
+    <label>Scaffali / collezioni (virgola)<input name="shelves" list="dl-shelves" placeholder="es. Soggiorno, Fantasy, Prestati"></label>
+    <label>Tag (virgola)<input name="tags" list="dl-tags" placeholder="es. regalo, da rileggere"></label>
+    <label>Note<textarea name="notes" rows="3"></textarea></label>
+    <label>Descrizione<textarea name="desc" rows="3"></textarea></label>
+    <datalist id="dl-shelves"></datalist><datalist id="dl-tags"></datalist>
+    <div class="row end">
+      <button type="button" id="btn-del" class="danger">Elimina</button>
+      <span class="grow"></span>
+      <button class="primary">Salva</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Impostazioni -->
+<dialog id="dlg-set">
+  <form method="dialog" class="dlg-head"><h2>Dati e sincronizzazione</h2><button class="ghost" value="x">✕</button></form>
+  <div class="dlg-body fields">
+    <p class="muted">I dati stanno nel browser di questo dispositivo. Per averli su più dispositivi collega un GitHub Gist privato (token con permesso <code>gist</code>).</p>
+    <label>Token GitHub<input id="s-token" type="password" autocomplete="off"></label>
+    <label>ID Gist (vuoto = ne creo uno nuovo)<input id="s-gist"></label>
+    <div class="row">
+      <button id="btn-syncnow" class="primary">Sincronizza ora</button>
+      <button id="btn-export" class="ghost">Esporta JSON</button>
+      <label class="ghost btn">Importa JSON<input id="imp" type="file" accept="application/json" hidden></label>
+    </div>
+    <p id="s-msg" class="muted"></p>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
