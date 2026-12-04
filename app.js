@@ -149,12 +149,13 @@ let zxingP;
 const loadScript = src => new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ko; document.head.append(s); });
 async function detectorFor() {
   if ('BarcodeDetector' in window) {
-    const d = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a'] });
+    let d;
+    try { d = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] }); } catch { d = new BarcodeDetector(); }
     return async el => (await d.detect(el))[0]?.rawValue;
   }
   zxingP ??= loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js');
   await zxingP;
-  const hints = new Map([[ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8]]]);
+  const hints = new Map([[ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A]], [ZXing.DecodeHintType.TRY_HARDER, true]]);
   const rd = new ZXing.MultiFormatReader(); rd.setHints(hints);
   const cv = document.createElement('canvas');
   return async el => {
@@ -170,13 +171,18 @@ $('#btn-scan').onclick = async () => {
   const msg = $('#add-msg'); msg.textContent = 'Avvio fotocamera…';
   try {
     const detect = await detectorFor();
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-    const v = $('#video'); v.srcObject = stream; v.hidden = false; await v.play(); scanning = true;
-    msg.textContent = 'Inquadra il codice a barre sul retro del libro.';
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
+    const v = $('#video'); v.muted = true; v.srcObject = stream; v.hidden = false; await v.play(); scanning = true;
+    const how = 'BarcodeDetector' in window ? 'nativo' : 'ZXing';
+    const base = 'Inquadra il codice a barre sul retro del libro, ben a fuoco e con buona luce. ';
+    msg.textContent = base + `(lettore ${how})`;
     while (scanning) {
-      const code = await detect(v).catch(() => null);
+      let code = null;
+      try { code = await detect(v); } catch (err) { msg.textContent = 'Errore lettore: ' + err.message; }
       if (code && isIsbn(code)) { stopScan(); toast('ISBN ' + code); return doSearch(code); }
-      await new Promise(r => setTimeout(r, 250));
+      if (code) msg.textContent = base + `Letto ${code}, ma non è un ISBN: cerca il codice che inizia con 978 o 979.`;
+      await new Promise(r => setTimeout(r, 200));
     }
   } catch (e) { stopScan(); msg.textContent = 'Fotocamera non disponibile: ' + e.message; }
 };
