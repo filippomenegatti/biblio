@@ -269,4 +269,4 @@ let st; function autoSync() { if (!cfg.token || !cfg.gist) return; clearTimeout(
 render();
 if (cfg.token && cfg.gist) sync().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-$('#s-gkey').onchange = e => { cfg.gkey = e.target.value.trim(); localStorage.setItem(CFG, JSON.stringify(cfg)); toast('Chiave salvata'); };
+$('#btn-gkey').onclick = () => { cfg.gkey = $('#s-gkey').value.trim(); localStorage.setItem(CFG, JSON.stringify(cfg)); toast(cfg.gkey ? 'Chiave salvata' : 'Chiave rimossa'); };

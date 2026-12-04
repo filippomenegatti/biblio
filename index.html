@@ -106,7 +106,7 @@
   <form method="dialog" class="dlg-head"><h2>Dati e sincronizzazione</h2><button class="ghost" value="x">✕</button></form>
   <div class="dlg-body fields">
     <p class="muted">I dati stanno nel browser di questo dispositivo. Per averli su più dispositivi collega un GitHub Gist privato (token con permesso <code>gist</code>).</p>
-    <label>Chiave API Google Books (consigliata, gratis)<input id="s-gkey" autocomplete="off" placeholder="AIza…"></label>
+    <label>Chiave API Google Books (consigliata, gratis)<span class="row"><input class="grow" id="s-gkey" type="password" autocomplete="off" placeholder="AIza…"><button type="button" id="btn-gkey" class="primary">Salva chiave</button></span></label>
     <p class="muted">Senza chiave Google limita le ricerche per tutti e spesso risponde “quota esaurita”. Crea la chiave su Google Cloud Console → API e servizi → abilita “Books API” → Credenziali → Chiave API (limitala al sito filippomenegatti.github.io).</p>
     <label>Token GitHub<input id="s-token" type="password" autocomplete="off"></label>
     <label>ID Gist (vuoto = ne creo uno nuovo)<input id="s-gist"></label>
