@@ -93,7 +93,7 @@ $('#btn-del').onclick = () => {
 const isIsbn = s => /^(97[89])?\d{9}[\dXx]$/.test(s.replace(/[-\s]/g, ''));
 async function gbSearch(q) {
   const qq = isIsbn(q) ? 'isbn:' + q.replace(/[-\s]/g, '') : q;
-  const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(qq)}&maxResults=20&printType=books`);
+  const r = await tfetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(qq)}&maxResults=20&printType=books`);
   if (!r.ok) throw new Error('Google Books ' + r.status);
   const j = await r.json();
   return (j.items || []).map(it => {
@@ -107,25 +107,27 @@ async function gbSearch(q) {
 async function olSearch(q) {
   if (isIsbn(q)) {
     const i = q.replace(/[-\s]/g, '');
-    const r = await fetch(`https://openlibrary.org/api/books?bibkeys=ISBN:${i}&jscmd=data&format=json`);
+    const r = await tfetch(`https://openlibrary.org/api/books?bibkeys=ISBN:${i}&jscmd=data&format=json`);
     const d = (await r.json())['ISBN:' + i];
     return d ? [{ title: d.title + (d.subtitle ? ': ' + d.subtitle : ''), authors: (d.authors || []).map(a => a.name), publisher: d.publishers?.[0]?.name || '',
       year: parseInt(d.publish_date) || '', pages: d.number_of_pages || '', lang: '', isbn: i, desc: '', cover: d.cover?.medium || `https://covers.openlibrary.org/b/isbn/${i}-M.jpg?default=false` }] : [];
   }
-  const r = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=15&fields=title,author_name,first_publish_year,isbn,cover_i,publisher,number_of_pages_median,language`);
+  const r = await tfetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=15&fields=title,author_name,first_publish_year,isbn,cover_i,publisher,number_of_pages_median,language`);
   return ((await r.json()).docs || []).map(d => ({ title: d.title, authors: d.author_name || [], publisher: d.publisher?.[0] || '', year: d.first_publish_year || '',
     pages: d.number_of_pages_median || '', lang: d.language?.[0] || '', isbn: (d.isbn || []).find(x => x.length === 13) || d.isbn?.[0] || '', desc: '',
     cover: d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : '' }));
 }
+const tfetch = (u, ms = 8000) => fetch(u, { signal: AbortSignal.timeout(ms) });
 let found = [];
 async function doSearch(q) {
   q = q.trim(); if (!q) return;
   $('#search-q').value = q; $('#add-msg').textContent = 'Cerco…'; $('#results').innerHTML = '';
-  let res = [];
-  try { res = await gbSearch(q); } catch (e) { console.warn(e); }
-  if (res.length < 3) { try { res = res.concat(await olSearch(q)); } catch (e) { console.warn(e); } }
+  const errs = [];
+  const run = (n, fn) => fn(q).catch(e => { errs.push(`${n}: ${e.name === 'TimeoutError' ? 'timeout' : e.message}`); return []; });
+  const [g, o] = await Promise.all([run('Google Books', gbSearch), run('Open Library', olSearch)]);
+  const res = g.concat(o);
   const seen = new Set(); found = res.filter(x => { const k = x.isbn || x.title + x.publisher + x.year; if (seen.has(k)) return false; seen.add(k); return true; });
-  $('#add-msg').textContent = found.length ? 'Scegli l’edizione da aggiungere:' : 'Nessun risultato. Prova con altre parole, l’ISBN, o aggiungi a mano.';
+  $('#add-msg').textContent = found.length ? 'Scegli l’edizione da aggiungere:' : 'Nessun risultato' + (errs.length ? ' (' + errs.join('; ') + ')' : '') + '. Prova con altre parole, l’ISBN, o aggiungi a mano.';
   $('#results').innerHTML = found.map((x, i) => `<li data-i="${i}">${x.cover ? `<img src="${esc(x.cover)}" alt="" onerror="this.outerHTML='<div class=ph></div>'">` : '<div class="ph"></div>'}
     <div><div class="t">${esc(x.title)}</div><div class="s">${esc(x.authors.join(', '))}</div>
     <div class="s">${esc([x.publisher, x.year, x.lang, x.pages && x.pages + ' pp.', x.isbn].filter(Boolean).join(' · '))}</div></div></li>`).join('');
