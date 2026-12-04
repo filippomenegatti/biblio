@@ -4,7 +4,7 @@ const KEY = 'biblio.v1', CFG = 'biblio.cfg';
 const STATUS = { toread: 'Da leggere', reading: 'In lettura', read: 'Letto' };
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let books = load(KEY, []);           // include tombstone {id, deleted:true, updated}
-let cfg = load(CFG, { token: '', gist: '' });
+let cfg = load(CFG, { token: '', gist: '', gkey: '' });
 const f = { q: '', status: '', shelf: '', tag: '', sort: 'added' };
 let editing = null;
 
@@ -93,8 +93,9 @@ $('#btn-del').onclick = () => {
 const isIsbn = s => /^(97[89])?\d{9}[\dXx]$/.test(s.replace(/[-\s]/g, ''));
 async function gbSearch(q) {
   const qq = isIsbn(q) ? 'isbn:' + q.replace(/[-\s]/g, '') : q;
-  const r = await tfetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(qq)}&maxResults=20&printType=books`);
-  if (!r.ok) throw new Error('Google Books ' + r.status);
+  const r = await tfetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(qq)}&maxResults=20&printType=books${cfg.gkey ? '&key=' + encodeURIComponent(cfg.gkey) : ''}`);
+  if (r.status === 429) throw new Error('quota giornaliera esaurita: aggiungi una chiave API Google nelle impostazioni (⚙︎)');
+  if (!r.ok) throw new Error('errore ' + r.status);
   const j = await r.json();
   return (j.items || []).map(it => {
     const v = it.volumeInfo, ids = v.industryIdentifiers || [];
@@ -109,6 +110,7 @@ async function olSearch(q) {
     const i = q.replace(/[-\s]/g, '');
     const r = await tfetch(`https://openlibrary.org/api/books?bibkeys=ISBN:${i}&jscmd=data&format=json`);
     const d = (await r.json())['ISBN:' + i];
+    if (!d) return olSearch('isbn:' + i);
     return d ? [{ title: d.title + (d.subtitle ? ': ' + d.subtitle : ''), authors: (d.authors || []).map(a => a.name), publisher: d.publishers?.[0]?.name || '',
       year: parseInt(d.publish_date) || '', pages: d.number_of_pages || '', lang: '', isbn: i, desc: '', cover: d.cover?.medium || `https://covers.openlibrary.org/b/isbn/${i}-M.jpg?default=false` }] : [];
   }
@@ -222,7 +224,7 @@ function downscale(img, max = 1600) {
 }
 
 /* ---------- impostazioni, import/export, sync ---------- */
-$('#btn-sync').onclick = () => { $('#s-token').value = cfg.token; $('#s-gist').value = cfg.gist; $('#s-msg').textContent = ''; $('#dlg-set').showModal(); };
+$('#btn-sync').onclick = () => { $('#s-token').value = cfg.token; $('#s-gkey').value = cfg.gkey || ''; $('#s-gist').value = cfg.gist; $('#s-msg').textContent = ''; $('#dlg-set').showModal(); };
 $('#btn-export').onclick = () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(books, null, 1)], { type: 'application/json' }));
   a.download = `biblio-${new Date().toISOString().slice(0, 10)}.json`; a.click();
@@ -254,7 +256,7 @@ async function sync() {
   localStorage.setItem(CFG, JSON.stringify(cfg)); render();
 }
 $('#btn-syncnow').onclick = async () => {
-  cfg.token = $('#s-token').value.trim(); cfg.gist = $('#s-gist').value.trim();
+  cfg.gkey = $('#s-gkey').value.trim(); cfg.token = $('#s-token').value.trim(); localStorage.setItem(CFG, JSON.stringify(cfg)); cfg.gist = $('#s-gist').value.trim();
   $('#s-msg').textContent = 'Sincronizzo…';
   try { await sync(); $('#s-gist').value = cfg.gist; $('#s-msg').textContent = 'Fatto. ID Gist: ' + cfg.gist + ' (usalo sugli altri dispositivi).'; }
   catch (e) { $('#s-msg').textContent = 'Errore: ' + e.message; }
@@ -264,3 +266,4 @@ let st; function autoSync() { if (!cfg.token || !cfg.gist) return; clearTimeout(
 render();
 if (cfg.token && cfg.gist) sync().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+$('#s-gkey').onchange = e => { cfg.gkey = e.target.value.trim(); localStorage.setItem(CFG, JSON.stringify(cfg)); toast('Chiave salvata'); };
