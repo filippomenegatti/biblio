@@ -178,14 +178,14 @@ $('#btn-manual').onclick = () => openBook(null, { id: uid(), title: '', authors:
 let stream = null, scanning = false;
 function stopScan() { scanning = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('#video').hidden = true; }
 let zxingP;
-const loadScript = src => new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ko; document.head.append(s); });
+const loadScript = (src, integrity) => new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous'; s.onload = ok; s.onerror = ko; document.head.append(s); });
 async function detectorFor() {
   if ('BarcodeDetector' in window) {
     let d;
     try { d = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] }); } catch { d = new BarcodeDetector(); }
     return async el => (await d.detect(el))[0]?.rawValue;
   }
-  zxingP ??= loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js');
+  zxingP ??= loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js', 'sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB');
   await zxingP;
   const hints = new Map([[ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A]], [ZXing.DecodeHintType.TRY_HARDER, true]]);
   const rd = new ZXing.MultiFormatReader(); rd.setHints(hints);
@@ -267,7 +267,7 @@ $('#photo').onchange = async e => {
   } catch (err) { console.warn(err); }
   try {
     msg.textContent = 'Leggo il testo della copertina (la prima volta scarica il modello, ~15 MB)…';
-    await (window.Tesseract ? 0 : loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'));
+    await (window.Tesseract ? 0 : loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', 'sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F'));
     const { data } = await Tesseract.recognize(downscale(img), 'ita+eng');
     const isbn = (data.text.match(/97[89][\d\s-]{10,16}/) || [])[0];
     if (isbn && isIsbn(isbn)) return doSearch(isbn);
