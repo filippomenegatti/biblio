@@ -1,63 +1,56 @@
 'use strict';
+/* Interfaccia. Le funzioni pure (ISBN, normalizzazione, unione, CSV) sono in core.js */
 const $ = s => document.querySelector(s);
 const KEY = 'biblio.v1', CFG = 'biblio.cfg';
-const STATUS = { toread: 'Da leggere', reading: 'In lettura', read: 'Letto' };
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const list = s => (s || '').split(',').map(x => x.trim()).filter(Boolean);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const today = () => new Date().toISOString().slice(0, 10);
 
-/* ISBN: valida la cifra di controllo e normalizza a ISBN-13 */
-const digits = s => String(s ?? '').replace(/[-\s]/g, '').toUpperCase();
-const ean = d => { let s = 0; for (let i = 0; i < 12; i++) s += +d[i] * (i % 2 ? 3 : 1); return (10 - s % 10) % 10; };
-function isbn13(s) {
-  const d = digits(s);
-  if (/^97[89]\d{10}$/.test(d)) return ean(d) === +d[12] ? d : '';
-  if (/^\d{9}[\dX]$/.test(d)) {
-    let s10 = 0; for (let i = 0; i < 10; i++) s10 += (d[i] === 'X' ? 10 : +d[i]) * (10 - i);
-    if (s10 % 11) return '';
-    const b = '978' + d.slice(0, 9); return b + ean(b);
-  }
-  return '';
-}
-const isIsbn = s => !!isbn13(s);
-const isbnKey = s => isbn13(s) || digits(s);
-
-/* Normalizza un libro letto da archivio, import o Gist: niente valori che rompono la pagina */
-function clean(b) {
-  if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
-  const id = String(b.id ?? '').trim() || uid();
-  if (b.deleted) return { ...b, id, deleted: true, updated: String(b.updated || '') };
-  const arr = v => Array.isArray(v) ? [...new Set(v.map(x => String(x ?? '').trim()).filter(Boolean))] : list(typeof v === 'string' ? v : '');
-  return { ...b, id, title: String(b.title ?? '').trim() || 'Senza titolo', authors: arr(b.authors), shelves: arr(b.shelves), tags: arr(b.tags),
-    isbn: b.isbn ? isbnKey(b.isbn) : '', status: b.status in STATUS ? b.status : 'toread',
-    rating: Math.max(0, Math.min(5, Math.round(+b.rating) || 0)), added: String(b.added || ''), updated: String(b.updated || '') };
-}
-const cleanAll = a => { if (!Array.isArray(a)) throw new Error('il file non contiene un elenco di libri'); return a.map(clean).filter(Boolean); };
-
-let books = (() => { try { return cleanAll(load(KEY, [])); } catch { return []; } })();   // include tombstone {id, deleted:true, updated}
-let cfg = load(CFG, { token: '', gist: '', gkey: '' });
+let books = (() => { try { return cleanAll(load(KEY, [])); } catch { return []; } })();   // include i libri eliminati {deleted:true}
+let cfg = { token: '', gist: '', gkey: '', ...load(CFG, {}) };
+const saveCfg = () => localStorage.setItem(CFG, JSON.stringify(cfg));
 const f = { q: '', status: '', shelf: '', tag: '', sort: 'added' };
 let editing = null;
 let view = load('biblio.view', 'grid'), selecting = false; const sel = new Set();
 
-function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2600); }
+/* Avviso in basso, con un pulsante facoltativo (es. "Annulla").
+   È un popover, così resta visibile anche sopra le finestre di dialogo aperte. */
+const POPOVER = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
+function toast(m, label, fn) {
+  const t = $('#toast'); t.replaceChildren(m);
+  if (label) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = () => { hideToast(); fn(); }; t.append(b); }
+  t.hidden = false;
+  if (POPOVER) { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); }
+  clearTimeout(toast.t); toast.t = setTimeout(hideToast, label ? 6000 : 2600);
+}
+function hideToast() { const t = $('#toast'); t.hidden = true; if (POPOVER && t.matches(':popover-open')) t.hidePopover(); }
+
 function persist() {
   try { localStorage.setItem(KEY, JSON.stringify(books)); return true; }
   catch { toast('Spazio del browser esaurito: le modifiche non sono salvate. Esporta un backup JSON.'); return false; }
 }
 const save = () => { persist(); render(); };
 const live = () => books.filter(b => !b.deleted);
+const owned = () => live().filter(b => b.status !== 'wish');
 // Inserisce o sostituisce per id: l'oggetto in modifica può essere stato rimpiazzato da una sincronizzazione
 function put(b) { const i = books.findIndex(x => x.id === b.id); if (i >= 0) books[i] = b; else books.push(b); }
 
 /* ---------- libreria ---------- */
+const CHIPS = [['', 'In libreria', b => b.status !== 'wish'], ['toread', 'Da leggere', b => b.status === 'toread'], ['reading', 'In lettura', b => b.status === 'reading'],
+  ['read', 'Letti', b => b.status === 'read'], ['lent', 'Prestati', b => !!b.loanTo && b.status !== 'wish'], ['wish', 'Desiderati', b => b.status === 'wish']];
+const CMP = {
+  added: (a, b) => (b.added || '').localeCompare(a.added || ''),
+  title: (a, b) => a.title.localeCompare(b.title, 'it'),
+  author: (a, b) => (a.authors[0] || '').localeCompare(b.authors[0] || '', 'it'),
+  rating: (a, b) => b.rating - a.rating,
+  year: (a, b) => (b.year || 0) - (a.year || 0),
+  finished: (a, b) => (b.status === 'read' ? b.finished || '0' : '').localeCompare(a.status === 'read' ? a.finished || '0' : ''),
+  series: (a, b) => (!a.series - !b.series) || a.series.localeCompare(b.series, 'it') || (a.seriesNo || 0) - (b.seriesNo || 0) || a.title.localeCompare(b.title, 'it')
+};
+let shown = [];
 function render() {
-  const all = live();
-  $('#count').textContent = all.length ? `${all.length} libri` : '';
-  const shelves = [...new Set(all.flatMap(b => b.shelves || []))].sort();
-  const tags = [...new Set(all.flatMap(b => b.tags || []))].sort();
+  const all = live(), mine = all.filter(b => b.status !== 'wish'), wish = all.length - mine.length;
+  $('#count').textContent = mine.length ? `${mine.length} libri` + (wish ? ` · ${wish} desiderati` : '') : '';
+  const shelves = [...new Set(all.flatMap(b => b.shelves))].sort();
+  const tags = [...new Set(all.flatMap(b => b.tags))].sort();
   // un filtro su uno scaffale o tag che non esiste più resterebbe attivo ma invisibile
   if (f.shelf && !shelves.includes(f.shelf)) f.shelf = '';
   if (f.tag && !tags.includes(f.tag)) f.tag = '';
@@ -65,47 +58,48 @@ function render() {
   fillSel('#f-tag', 'Tutti i tag', tags, 'tag');
   $('#dl-shelves').innerHTML = shelves.map(s => `<option value="${esc(s)}">`).join('');
   $('#dl-tags').innerHTML = tags.map(s => `<option value="${esc(s)}">`).join('');
-  $('#status-chips').innerHTML = [['', 'Tutti'], ...Object.entries(STATUS)].map(([k, v]) =>
-    `<button class="chip ${f.status === k ? 'on' : ''}" data-s="${k}">${v}${k ? ' ' + all.filter(b => b.status === k).length : ''}</button>`).join('');
-  const q = f.q.toLowerCase();
-  let r = all.filter(b => (!f.status || b.status === f.status) && (!f.shelf || (b.shelves || []).includes(f.shelf)) &&
-    (!f.tag || (b.tags || []).includes(f.tag)) &&
-    (!q || [b.title, (b.authors || []).join(' '), b.isbn, b.publisher, (b.tags || []).join(' '), (b.shelves || []).join(' '), b.notes].join(' ').toLowerCase().includes(q)));
-  const cmp = {
-    added: (a, b) => (b.added || '').localeCompare(a.added || ''),
-    title: (a, b) => a.title.localeCompare(b.title, 'it'),
-    author: (a, b) => (a.authors?.[0] || '').localeCompare(b.authors?.[0] || '', 'it'),
-    rating: (a, b) => (b.rating || 0) - (a.rating || 0),
-    year: (a, b) => (b.year || 0) - (a.year || 0)
-  }[f.sort];
-  r.sort(cmp);
+  $('#dl-series').innerHTML = [...new Set(all.map(b => b.series).filter(Boolean))].sort().map(s => `<option value="${esc(s)}">`).join('');
+  $('#status-chips').innerHTML = CHIPS.map(([k, v, fn]) => { const n = all.filter(fn).length;
+    return (k === 'lent' || k === 'wish') && !n && f.status !== k ? '' : `<button class="chip ${f.status === k ? 'on' : ''}" data-s="${k}" aria-pressed="${f.status === k}">${v} ${n}</button>`; }).join('');
+  const pass = CHIPS.find(c => c[0] === f.status)?.[2] || CHIPS[0][2];
+  const q = fold(f.q).trim();
+  const r = all.filter(b => pass(b) && (!f.shelf || b.shelves.includes(f.shelf)) && (!f.tag || b.tags.includes(f.tag)) &&
+    (!q || fold([b.title, b.authors.join(' '), b.isbn, b.publisher, b.tags.join(' '), b.shelves.join(' '), b.notes, b.series, b.loanTo].join(' ')).includes(q)));
+  r.sort(CMP[f.sort] || CMP.added);
+  shown = r;
+  // in selezione restano solo i libri visibili: le modifiche in blocco non toccano libri nascosti dai filtri
+  if (selecting) { const ids = new Set(r.map(b => b.id)); for (const id of sel) if (!ids.has(id)) sel.delete(id); }
   $('#empty').hidden = r.length > 0;
   $('#empty').innerHTML = all.length ? 'Nessun libro corrisponde alla ricerca o ai filtri. <button type="button" id="btn-clear" class="ghost">Azzera filtri</button>'
     : 'Nessun libro. Premi “+ Aggiungi” per cercare per titolo, ISBN o foto.';
-  shown = r;
   $('#btn-view').textContent = 'Vista: ' + (view === 'grid' ? 'griglia' : 'scaffale');
   const g = $('#grid');
   if (view === 'shelf') {
     g.className = 'shelves';
     const groups = new Map();
-    for (const b of r) for (const k of (b.shelves?.length ? b.shelves : ['Senza scaffale'])) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
+    for (const b of r) for (const k of (b.shelves.length ? b.shelves : ['Senza scaffale'])) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
     const keys = [...groups.keys()].sort((a, b) => a === 'Senza scaffale' ? 1 : b === 'Senza scaffale' ? -1 : a.localeCompare(b, 'it'));
     g.innerHTML = keys.map(k => `<section class="shelf"><h3>${esc(k)} <span>${groups.get(k).length}</span></h3><div class="plank">${groups.get(k).map(spine).join('')}</div></section>`).join('');
   } else {
     g.className = 'grid';
-    g.innerHTML = r.map(b => `<article class="book ${sel.has(b.id) ? 'sel' : ''}" data-id="${esc(b.id)}">
-    <div class="cv">${b.status !== 'toread' ? `<span class="badge ${esc(b.status)}">${esc(STATUS[b.status])}</span>` : ''}${esc(b.title)}${b.cover ? `<img loading="lazy" src="${esc(b.cover)}" alt="" onerror="this.remove()">` : ''}</div>
-    <div class="meta"><div class="t">${esc(b.title)}</div><div class="a">${esc((b.authors || []).join(', '))}</div>
-    ${b.rating ? `<div class="stars">${'★'.repeat(b.rating)}${'☆'.repeat(5 - b.rating)}</div>` : ''}</div></article>`).join('');
+    g.innerHTML = r.map(card).join('');
   }
   $('#selbar').hidden = !selecting;
   $('#sel-n').textContent = sel.size + ' selezionati';
+  checkBackup();
 }
-let shown = [];
+function card(b) {
+  const label = [b.title, b.authors.join(', '), STATUS[b.status], b.loanTo && 'prestato a ' + b.loanTo].filter(Boolean).join(', ');
+  return `<article class="book ${sel.has(b.id) ? 'sel' : ''}" data-id="${esc(b.id)}" tabindex="0" role="button" aria-label="${esc(label)}"${selecting ? ` aria-pressed="${sel.has(b.id)}"` : ''}>
+    <div class="cv">${b.status !== 'toread' ? `<span class="badge ${esc(b.status)}">${esc(STATUS[b.status])}</span>` : ''}${b.loanTo ? `<span class="badge lent">Prestato</span>` : ''}${esc(b.title)}${b.cover ? `<img loading="lazy" src="${esc(hdCover(b.cover))}" alt="" onerror="this.remove()">` : ''}</div>
+    <div class="meta"><div class="t">${esc(b.title)}</div><div class="a">${esc(b.authors.join(', '))}</div>
+    ${b.series ? `<div class="a">${esc(b.series)}${b.seriesNo ? ' #' + esc(b.seriesNo) : ''}</div>` : ''}
+    ${b.rating ? `<div class="stars" aria-hidden="true">${'★'.repeat(b.rating)}${'☆'.repeat(5 - b.rating)}</div>` : ''}</div></article>`;
+}
 function spine(b) {
   let h = 0; for (const c of b.title) h = (h * 31 + c.charCodeAt(0)) % 360;
   const pg = Math.min(+b.pages || 300, 900), ht = 120 + Math.round(pg / 900 * 70), w = 24 + Math.round(pg / 900 * 24);
-  return `<button class="spine ${esc(b.status)} ${sel.has(b.id) ? 'sel' : ''}" data-id="${esc(b.id)}" title="${esc(b.title)}" style="height:${ht}px;width:${w}px;background:hsl(${h} 35% 32%)"><span>${esc(b.title)}</span></button>`;
+  return `<button class="spine ${esc(b.status)} ${b.loanTo ? 'lent' : ''} ${sel.has(b.id) ? 'sel' : ''}" data-id="${esc(b.id)}" title="${esc(b.title + (b.loanTo ? ' — prestato a ' + b.loanTo : ''))}" style="height:${ht}px;width:${w}px;background:hsl(${h} 35% 32%)"><span>${esc(b.title)}</span></button>`;
 }
 function fillSel(sel, all, opts, key) {
   const el = $(sel); el.innerHTML = `<option value="">${all}</option>` + opts.map(o => `<option ${f[key] === o ? 'selected' : ''}>${esc(o)}</option>`).join('');
@@ -117,46 +111,74 @@ $('#f-sort').onchange = e => { f.sort = e.target.value; render(); };
 $('#status-chips').onclick = e => { const b = e.target.closest('[data-s]'); if (b) { f.status = b.dataset.s; render(); } };
 $('#grid').onclick = e => {
   const a = e.target.closest('.book,.spine'); if (!a) return;
-  if (selecting) { sel.has(a.dataset.id) ? sel.delete(a.dataset.id) : sel.add(a.dataset.id); render(); } else openBook(a.dataset.id);
+  if (selecting) { sel.has(a.dataset.id) ? sel.delete(a.dataset.id) : sel.add(a.dataset.id); render(); restoreFocus(a.dataset.id); } else openBook(a.dataset.id);
 };
+// le schede in griglia si aprono anche da tastiera
+$('#grid').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.book')) { e.preventDefault(); e.target.click(); } };
+const restoreFocus = id => [...document.querySelectorAll('#grid [data-id]')].find(x => x.dataset.id === id)?.focus();
 $('#empty').onclick = e => {
   if (!e.target.closest('#btn-clear')) return;
   Object.assign(f, { q: '', status: '', shelf: '', tag: '' }); $('#q').value = ''; render();
 };
-$('#btn-view').onclick =() => { view = view === 'grid' ? 'shelf' : 'grid'; localStorage.setItem('biblio.view', JSON.stringify(view)); render(); };
+$('#btn-view').onclick = () => { view = view === 'grid' ? 'shelf' : 'grid'; localStorage.setItem('biblio.view', JSON.stringify(view)); render(); };
 
 /* ---------- scheda libro ---------- */
+const FIELDS = ['title', 'isbn', 'year', 'pages', 'publisher', 'lang', 'cover', 'status', 'rating', 'finished', 'notes', 'desc', 'series', 'seriesNo', 'loanTo', 'loanDate'];
 function openBook(id, draft) {
-  editing = draft || books.find(b => b.id === id);
+  editing = draft || books.find(b => b.id === id); if (!editing) return;
   const form = $('#book-form'), b = editing;
   $('#book-head').textContent = draft ? 'Nuovo libro' : 'Modifica libro';
-  for (const k of ['title', 'isbn', 'year', 'pages', 'publisher', 'lang', 'cover', 'status', 'rating', 'finished', 'notes', 'desc'])
-    form.elements[k].value = b[k] ?? (k === 'status' ? 'toread' : k === 'rating' ? 0 : '');
+  for (const k of FIELDS) form.elements[k].value = b[k] ?? (k === 'status' ? 'toread' : k === 'rating' ? 0 : '');
   form.elements.authors.value = (b.authors || []).join(', ');
   form.elements.shelves.value = (b.shelves || []).join(', ');
   form.elements.tags.value = (b.tags || []).join(', ');
-  $('#f-cover-img').src = b.cover || '';
+  $('#f-cover-img').src = hdCover(b.cover);
   $('#btn-del').hidden = !!draft;
   $('#dlg-add').close(); $('#dlg-book').showModal();
 }
-$('#book-form').elements.cover.oninput = e => $('#f-cover-img').src = e.target.value;
-// Passando a "Letto" propone la data di oggi nel campo, visibile e cancellabile (prima veniva messa di nascosto al salvataggio)
-$('#book-form').elements.status.onchange = e => { const fin = e.target.form.elements.finished; if (e.target.value === 'read' && !fin.value) fin.value = today(); };
+const bf = $('#book-form').elements;
+bf.cover.oninput = e => $('#f-cover-img').src = e.target.value;
+// Passando a "Letto" propone la data di oggi nel campo, visibile e cancellabile
+bf.status.onchange = e => { if (e.target.value === 'read' && !bf.finished.value) bf.finished.value = today(); };
+bf.loanTo.onchange = e => { if (e.target.value.trim() && !bf.loanDate.value) bf.loanDate.value = today(); };
+$('#btn-return').onclick = () => { bf.loanTo.value = ''; bf.loanDate.value = ''; };
 $('#book-form').onsubmit = e => {
   e.preventDefault();
-  const el = e.target.elements, now = new Date().toISOString();
-  const b = Object.assign({ ...editing }, {
-    title: el.title.value.trim(), authors: list(el.authors.value), isbn: isbnKey(el.isbn.value),
-    year: +el.year.value || '', pages: +el.pages.value || '', publisher: el.publisher.value.trim(), lang: el.lang.value.trim(),
-    cover: el.cover.value.trim(), status: el.status.value, rating: +el.rating.value, finished: el.finished.value,
-    shelves: list(el.shelves.value), tags: list(el.tags.value), notes: el.notes.value, desc: el.desc.value, updated: now
-  });
+  const el = e.target.elements, now = new Date().toISOString(), loanTo = el.loanTo.value.trim();
+  const b = clean({ ...editing,
+    title: el.title.value.trim(), authors: list(el.authors.value), isbn: el.isbn.value, year: el.year.value, pages: el.pages.value,
+    publisher: el.publisher.value.trim(), lang: el.lang.value, cover: el.cover.value.trim(), status: el.status.value, rating: el.rating.value,
+    finished: el.finished.value, shelves: list(el.shelves.value), tags: list(el.tags.value), notes: el.notes.value, desc: el.desc.value,
+    series: el.series.value.trim(), seriesNo: el.seriesNo.value.replace(',', '.'), loanTo, loanDate: loanTo ? el.loanDate.value : '', updated: now });
   put(b); save(); $('#dlg-book').close(); toast('Salvato'); autoSync();
 };
 $('#btn-del').onclick = () => {
-  if (!confirm('Eliminare questo libro?')) return;
+  const id = editing.id;
   put({ ...editing, deleted: true, updated: new Date().toISOString() });
   save(); $('#dlg-book').close(); autoSync();
+  toast('Libro spostato nel cestino', 'Annulla', () => restore([id]));
+};
+function restore(ids) {
+  const now = new Date().toISOString(); let n = 0;
+  for (const id of ids) { const b = books.find(x => x.id === id); if (b?.deleted && !b.purged) { put({ ...b, deleted: false, updated: now }); n++; } }
+  save(); autoSync(); return n;
+}
+// Completa i campi vuoti con i dati trovati per l'ISBN (prima Google Books, poi Open Library)
+$('#btn-fill').onclick = async () => {
+  const i = isbn13(bf.isbn.value); if (!i) return toast('Inserisci prima un ISBN valido');
+  const ed = editing, filled = new Set(); toast('Cerco i dati di ' + i + '…');
+  const NAMES = { title: 'titolo', authors: 'autori', publisher: 'editore', year: 'anno', pages: 'pagine', lang: 'lingua', desc: 'descrizione', cover: 'copertina' };
+  for (const src of [gbSearch, olSearch]) {
+    const x = (await src(i).catch(() => []))[0];
+    if (editing !== ed || !$('#dlg-book').open) return;
+    if (!x) continue;
+    for (const k of Object.keys(NAMES)) {
+      const v = k === 'authors' ? x.authors.join(', ') : k === 'cover' ? hdCover(x.cover) : k === 'lang' ? normLang(x.lang) : x[k];
+      if (v && !bf[k].value.trim()) { bf[k].value = v; filled.add(NAMES[k]); }
+    }
+  }
+  $('#f-cover-img').src = bf.cover.value;
+  toast(filled.size ? 'Completati: ' + [...filled].join(', ') : 'Niente da completare (campi già pieni o nessun dato trovato)');
 };
 
 /* ---------- ricerca ---------- */
@@ -215,11 +237,20 @@ async function doSearch(q) {
 }
 $('#search-form').onsubmit = e => { e.preventDefault(); endBatch(); doSearch($('#search-q').value); };
 $('#results').onclick = e => {
-  const li = e.target.closest('li'); if (!li) return;
+  const add = e.target.closest('[data-add]'), open = e.target.closest('[data-open]');
+  if (add) return addChecked(add.dataset.add);
+  if (open) { $('#dlg-add').close(); return openBook(open.dataset.open); }
+  const li = e.target.closest('li[data-i]'); if (!li) return;
   const x = found[+li.dataset.i];
   const dup = x.isbn && live().find(b => b.isbn && isbnKey(b.isbn) === isbnKey(x.isbn));
+  if (dup?.status === 'wish') {
+    if (confirm('È nei tuoi desiderati. Segnarlo come posseduto (da leggere)?')) {
+      put({ ...dup, status: 'toread', updated: new Date().toISOString() }); save(); $('#dlg-add').close(); toast('Spostato in libreria'); autoSync();
+    }
+    return;
+  }
   if (dup && !confirm('Hai già questa edizione. Aggiungerla di nuovo?')) return;
-  openBook(null, { id: uid(), ...x, status: 'toread', rating: 0, shelves: [], tags: [], added: new Date().toISOString(), updated: new Date().toISOString() });
+  openBook(null, { id: uid(), ...x, lang: normLang(x.lang), cover: hdCover(x.cover), status: 'toread', rating: 0, shelves: [], tags: [], added: new Date().toISOString(), updated: new Date().toISOString() });
 };
 $('#btn-add').onclick = () => { endBatch(); $('#results').innerHTML = ''; $('#add-msg').textContent = ''; $('#search-q').value = ''; $('#dlg-add').showModal(); };
 $('#dlg-add').addEventListener('close', endBatch);
@@ -309,15 +340,18 @@ $('#queue').onclick = e => { const x = e.target.closest('[data-rm]'); if (x) { q
 $('#b-stop').onclick = endBatch;
 $('#b-save').onclick = () => {
   const shelves = list($('#b-shelf').value), tags = list($('#b-tag').value), now = new Date().toISOString();
-  let n = 0, dup = 0;
+  let n = 0, dup = 0, moved = 0;
   for (const x of queue) {
     if (x.loading) continue;
-    if (live().some(b => b.isbn && isbnKey(b.isbn) === isbnKey(x.isbn))) { dup++; continue; }
-    const { loading, ...d } = x;
-    books.push({ id: uid(), ...d, authors: d.authors || [], status: 'toread', rating: 0, shelves: [...shelves], tags: [...tags], added: now, updated: now }); n++;
+    const old = live().find(b => b.isbn && isbnKey(b.isbn) === isbnKey(x.isbn));
+    if (old?.status === 'wish') { put({ ...old, status: 'toread', updated: now }); moved++; continue; }
+    if (old) { dup++; continue; }
+    books.push(clean({ id: uid(), ...x, cover: hdCover(x.cover), status: 'toread', rating: 0, shelves: [...shelves], tags: [...tags], added: now, updated: now })); n++;
   }
-  endBatch(); save(); $('#dlg-add').close(); toast(`${n} libri aggiunti` + (dup ? `, ${dup} già presenti` : '')); autoSync();
+  endBatch(); save(); $('#dlg-add').close();
+  toast(`${n} libri aggiunti` + (moved ? `, ${moved} spostati dai desiderati` : '') + (dup ? `, ${dup} già presenti` : '')); autoSync();
 };
+
 
 /* ---------- foto copertina (codice a barre, poi OCR) ---------- */
 $('#photo').onchange = async e => {
@@ -338,12 +372,6 @@ $('#photo').onchange = async e => {
     await ocr(img, alive, msg);
   } finally { URL.revokeObjectURL(url); }
 };
-// Cerca un ISBN valido nel testo letto: 978/979 a 13 cifre, oppure un ISBN-10 dopo la scritta "ISBN"
-function isbnInText(t) {
-  for (const m of t.matchAll(/97[89][\d\s-]{10,16}/g)) { const d = m[0].replace(/\D/g, '').slice(0, 13); if (isIsbn(d)) return isbn13(d); }
-  for (const m of t.matchAll(/ISBN[:\s-]*([\dX][\dX\s-]{8,14})/gi)) { const d = m[1].replace(/[^\dX]/gi, '').slice(0, 10); if (isIsbn(d)) return isbn13(d); }
-  return '';
-}
 async function ocr(img, alive, msg) {
   try {
     msg.textContent = 'Leggo il testo della copertina (la prima volta scarica il modello, ~15 MB)…';
@@ -368,32 +396,107 @@ function downscale(img, max = 1600) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c;
 }
 
-/* ---------- impostazioni, import/export, sync ---------- */
+
+/* ---------- "Ce l'ho già?": scansione che verifica senza aggiungere ---------- */
+let checked = null;
+$('#btn-check').onclick = () => {
+  endBatch(); $('#results').innerHTML = ''; checked = null;
+  let last = '', lastT = 0;
+  startScan(async code => {
+    if (code === last && Date.now() - lastT < 4000) return;   // stesso codice ancora inquadrato
+    last = code; lastT = Date.now();
+    const gen = searchGen, hits = live().filter(b => b.isbn && isbnKey(b.isbn) === code);
+    navigator.vibrate?.(hits.length ? [60, 60, 60] : 200);
+    if (hits.length) return showCheck(code, hits);
+    showCheck(code, [], { isbn: code, title: 'Cerco ' + code + '…', authors: [], loading: true });
+    let r = await gbSearch(code).catch(() => []);
+    if (!r.length) r = await olSearch(code).catch(() => []);
+    if (gen !== searchGen || last !== code) return;
+    // si tiene l'ISBN letto: la ricerca può restituire un'altra edizione
+    showCheck(code, [], { ...(r[0] || { title: 'ISBN ' + code + ' (titolo non trovato)', authors: [] }), isbn: code });
+  }, 'Inquadra il codice a barre: ti dico se il libro è già in libreria o nei desiderati.');
+};
+function showCheck(code, hits, x) {
+  checked = x || null;
+  const where = b => [b.status === 'wish' ? 'nei desiderati' : STATUS[b.status], b.shelves.join(', '), b.loanTo && 'prestato a ' + b.loanTo].filter(Boolean).join(' · ');
+  $('#results').innerHTML = hits.length
+    ? hits.map(b => `<li data-open="${esc(b.id)}" class="${b.status === 'wish' ? 'check-wish' : 'check-yes'}">${b.cover ? `<img src="${esc(b.cover)}" alt="" onerror="this.outerHTML='<div class=ph></div>'">` : '<div class="ph"></div>'}
+      <div><div class="verdict">${b.status === 'wish' ? '★ È nei tuoi desiderati' : '✓ Ce l’hai già'}</div><div class="t">${esc(b.title)}</div>
+      <div class="s">${esc(b.authors.join(', '))}</div><div class="s">${esc(where(b))}</div></div></li>`).join('')
+    : `<li class="check-no">${x.cover ? `<img src="${esc(x.cover)}" alt="" onerror="this.outerHTML='<div class=ph></div>'">` : '<div class="ph"></div>'}
+      <div class="grow"><div class="verdict">✗ Non ce l’hai</div><div class="t">${esc(x.title)}</div><div class="s">${esc([x.authors.join(', '), x.publisher, x.year, code].filter(Boolean).join(' · '))}</div>
+      ${x.loading ? '' : `<div class="row"><button type="button" class="ghost" data-add="wish">+ Desiderati</button><button type="button" class="ghost" data-add="toread">+ Libreria</button></div>`}</div></li>`;  $('#results').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function addChecked(status) {
+  if (!checked || checked.loading) return;
+  const now = new Date().toISOString();
+  books.push(clean({ id: uid(), ...checked, cover: hdCover(checked.cover), status, rating: 0, shelves: [], tags: [], added: now, updated: now }));
+  save(); autoSync();
+  toast(status === 'wish' ? 'Aggiunto ai desiderati' : 'Aggiunto alla libreria');
+  showCheck(checked.isbn, live().filter(b => b.isbn === checked.isbn));
+}
+
+/* ---------- impostazioni, import/export, cestino, sync ---------- */
 $('#btn-sync').onclick = async () => {
   $('#s-token').value = cfg.token; $('#s-gkey').value = cfg.gkey || ''; $('#s-gist').value = cfg.gist; $('#s-msg').textContent = ''; $('#s-persist').textContent = '';
+  $('#btn-trash').textContent = `Cestino (${trashed().length})`;
   $('#dlg-set').showModal();
   const p = await navigator.storage?.persisted?.().catch(() => null);
   if (p === false) $('#s-persist').textContent = 'Attenzione: il browser può cancellare questi dati se non usi Biblio per un po’ (soprattutto Safari su iPhone). Installala nella schermata Home, sincronizzala o esporta un backup ogni tanto.';
 };
-$('#btn-export').onclick = () => {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(books, null, 1)], { type: 'application/json' }));
-  a.download = `biblio-${new Date().toISOString().slice(0, 10)}.json`; a.click();
-};
+$('#btn-gkey').onclick = () => { cfg.gkey = $('#s-gkey').value.trim(); saveCfg(); toast(cfg.gkey ? 'Chiave salvata' : 'Chiave rimossa'); };
+function download(name, text, type) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  cfg.lastBackup = new Date().toISOString(); cfg.snooze = ''; saveCfg(); checkBackup();
+}
+const stampName = ext => `biblio-${today()}.${ext}`;
+const exportJSON = () => download(stampName('json'), JSON.stringify(books, null, 1), 'application/json');
+$('#btn-export').onclick = exportJSON;
+$('#btn-csv').onclick = () => download(stampName('csv'), toCSV(live().sort(CMP.title)), 'text/csv;charset=utf-8');
 $('#imp').onchange = async e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
   try {
-    const items = cleanAll(JSON.parse(await file.text()));
-    const n = merge(items); save(); autoSync();
-    $('#s-msg').textContent = `Importato: ${items.length} voci lette, ${n} aggiunte o aggiornate.`;
+    const text = await file.text();
+    if (/\.csv$/i.test(file.name) || !/^\s*[[{]/.test(text)) {
+      // CSV (di Biblio o di Goodreads): aggiunge solo i libri che non ci sono già
+      const items = fromCSV(text), now = new Date().toISOString();
+      const has = new Set(live().flatMap(b => [b.id, b.isbn && 'i' + isbnKey(b.isbn), 't' + fold(b.title) + '|' + fold(b.authors[0])]).filter(Boolean));
+      let n = 0;
+      for (const b of items) {
+        if (has.has(b.id) || (b.isbn && has.has('i' + b.isbn)) || has.has('t' + fold(b.title) + '|' + fold(b.authors[0]))) continue;
+        if (books.some(x => x.id === b.id)) b.id = uid();
+        books.push({ ...b, added: b.added || now, updated: now }); n++;
+        has.add(b.isbn && 'i' + b.isbn); has.add('t' + fold(b.title) + '|' + fold(b.authors[0]));
+      }
+      save(); autoSync();
+      $('#s-msg').textContent = `CSV: ${items.length} libri letti, ${n} aggiunti, ${items.length - n} già presenti.`;
+    } else {
+      const items = cleanAll(JSON.parse(text));
+      const n = merge(items); save(); autoSync();
+      $('#s-msg').textContent = `Importato: ${items.length} voci lette, ${n} aggiunte o aggiornate.`;
+    }
   } catch (err) { $('#s-msg').textContent = 'File non valido: ' + (err instanceof SyntaxError ? 'non è un JSON' : err.message); }
 };
-// Unisce per id tenendo la versione modificata più di recente; restituisce quante voci sono cambiate
-function merge(remote) {
-  const m = new Map(books.map(b => [b.id, b])); let n = 0;
-  for (const r of cleanAll(remote)) { const l = m.get(r.id); if (!l || r.updated > (l.updated || '')) { m.set(r.id, r); n++; } }
-  books = [...m.values()];
-  return n;
+function merge(remote) { const r = mergeLists(books, remote); books = r.books; return r.changed; }
+
+const trashed = () => books.filter(b => b.deleted && !b.purged && b.title).sort((a, b) => b.updated.localeCompare(a.updated));
+function renderTrash() {
+  const t = trashed();
+  $('#trash').innerHTML = t.length ? t.map(b => `<li><div class="grow"><div class="t">${esc(b.title)}</div><div class="s">${esc(b.authors.join(', '))} · eliminato il ${esc(b.updated.slice(0, 10))}</div></div>
+    <button type="button" class="ghost" data-restore="${esc(b.id)}">Ripristina</button></li>`).join('') : '<li class="muted">Il cestino è vuoto.</li>';
+  $('#trash-empty').disabled = !t.length;
+  $('#btn-trash').textContent = `Cestino (${t.length})`;
 }
+$('#btn-trash').onclick = () => { renderTrash(); $('#dlg-trash').showModal(); };
+$('#trash').onclick = e => { const b = e.target.closest('[data-restore]'); if (b) { restore([b.dataset.restore]); renderTrash(); toast('Ripristinato'); } };
+$('#trash-empty').onclick = () => {
+  const t = trashed(); if (!t.length || !confirm(`Eliminare definitivamente ${t.length} libri?`)) return;
+  const now = new Date().toISOString();
+  for (const b of t) put(purgeFields(b, now));
+  save(); renderTrash(); autoSync();
+};
+
 async function gh(path, opt = {}) {
   const r = await fetch('https://api.github.com' + path, { ...opt, headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' } });
   if (!r.ok) throw new Error('GitHub ' + r.status); return r.json();
@@ -416,10 +519,10 @@ async function syncOnce() {
     const g = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: 'Biblio – dati libreria', public: false, files: { 'biblio.json': { content: JSON.stringify(books) } } }) });
     cfg.gist = g.id;
   }
-  localStorage.setItem(CFG, JSON.stringify(cfg)); render();
+  saveCfg(); render();
 }
 $('#btn-syncnow').onclick = async () => {
-  cfg.gkey = $('#s-gkey').value.trim(); cfg.token = $('#s-token').value.trim(); localStorage.setItem(CFG, JSON.stringify(cfg)); cfg.gist = $('#s-gist').value.trim();
+  cfg.gkey = $('#s-gkey').value.trim(); cfg.token = $('#s-token').value.trim(); saveCfg(); cfg.gist = $('#s-gist').value.trim();
   $('#s-msg').textContent = 'Sincronizzo…';
   try { await sync(); $('#s-gist').value = cfg.gist; $('#s-msg').textContent = 'Fatto. ID Gist: ' + cfg.gist + ' (usalo sugli altri dispositivi).'; }
   catch (e) { $('#s-msg').textContent = 'Errore: ' + e.message; }
@@ -427,9 +530,9 @@ $('#btn-syncnow').onclick = async () => {
 let st; function autoSync() { if (!cfg.token || !cfg.gist) return; clearTimeout(st); st = setTimeout(() => sync().catch(e => toast('Sync: ' + e.message)), 1500); }
 
 /* ---------- selezione e modifica in blocco ---------- */
-$('#btn-sel').onclick = () => { selecting = !selecting; sel.clear(); render(); };
-$('#sel-cancel').onclick = () => { selecting = false; sel.clear(); render(); };
-$('#sel-all').onclick = () => { if (sel.size === shown.length) sel.clear(); else shown.forEach(b => sel.add(b.id)); render(); };
+$('#btn-sel').onclick = () => { selecting = !selecting; sel.clear(); $('#btn-sel').setAttribute('aria-pressed', selecting); render(); };
+$('#sel-cancel').onclick = () => { selecting = false; sel.clear(); $('#btn-sel').setAttribute('aria-pressed', false); render(); };
+$('#sel-all').onclick = () => { if (shown.every(b => sel.has(b.id))) sel.clear(); else shown.forEach(b => sel.add(b.id)); render(); };
 $('#sel-edit').onclick = () => {
   if (!sel.size) return toast('Seleziona almeno un libro');
   $('#bulk-head').textContent = `Modifica ${sel.size} libri`; $('#bulk-form').reset(); $('#dlg-bulk').showModal();
@@ -441,46 +544,65 @@ $('#bulk-form').onsubmit = e => {
     if (el.status.value) b.status = el.status.value;
     // la data di fine lettura si mette solo se indicata: segnare come letti libri già in casa non deve gonfiare le statistiche dell'anno
     if (el.finished.value && b.status === 'read' && !b.finished) b.finished = el.finished.value;
-    b.shelves = [...new Set([...(b.shelves || []), ...addS])].filter(x => !delS.includes(x));
-    b.tags = [...new Set([...(b.tags || []), ...addT])].filter(x => !delT.includes(x));
+    b.shelves = [...new Set([...b.shelves, ...addS])].filter(x => !delS.includes(x));
+    b.tags = [...new Set([...b.tags, ...addT])].filter(x => !delT.includes(x));
     b.updated = now;
   }
   const n = sel.size; selecting = false; sel.clear(); save(); $('#dlg-bulk').close(); toast(`${n} libri modificati`); autoSync();
 };
 $('#bulk-del').onclick = () => {
-  if (!confirm(`Eliminare ${sel.size} libri?`)) return;
-  const now = new Date().toISOString();
+  if (!confirm(`Spostare ${sel.size} libri nel cestino?`)) return;
+  const now = new Date().toISOString(), ids = [...sel];
   for (const b of books) if (sel.has(b.id)) Object.assign(b, { deleted: true, updated: now });
   selecting = false; sel.clear(); save(); $('#dlg-bulk').close(); autoSync();
+  toast(`${ids.length} libri nel cestino`, 'Annulla', () => restore(ids));
 };
 
 /* ---------- riepilogo ---------- */
 const MONTHS = ['G', 'F', 'M', 'A', 'M', 'G', 'L', 'A', 'S', 'O', 'N', 'D'];
 function topN(arr, n = 5) { const m = {}; arr.forEach(k => m[k] = (m[k] || 0) + 1); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, n); }
 $('#btn-stats').onclick = () => {
-  const all = live(), yr = new Date().getFullYear(), read = all.filter(b => b.status === 'read');
-  const thisYear = read.filter(b => (b.finished || '').startsWith(yr));
+  const all = live(), mine = owned(), yr = new Date().getFullYear(), read = all.filter(b => b.status === 'read');
+  const thisYear = read.filter(b => b.finished.startsWith(yr));
   const perMonth = Array(12).fill(0); thisYear.forEach(b => perMonth[+b.finished.slice(5, 7) - 1]++);
-  const mx = Math.max(1, ...perMonth), rated = read.filter(b => b.rating);
-  const list2 = (t, rows) => rows.length ? `<h3 class="stats-h">${t}</h3>` + rows.map(([k, v]) => `<div class="row" style="justify-content:space-between"><span>${esc(k)}</span><b>${v}</b></div>`).join('') : '';
+  const mx = Math.max(1, ...perMonth), rated = read.filter(b => b.rating), lent = mine.filter(b => b.loanTo);
+  const list2 = (t, rows) => rows.length ? `<h3 class="stats-h">${t}</h3>` + rows.map(([k, v]) => `<div class="row" style="justify-content:space-between"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') : '';
   $('#stats').innerHTML = `<div class="stat-grid">
-    <div class="stat"><b>${all.length}</b>libri in libreria</div>
+    <div class="stat"><b>${mine.length}</b>libri in libreria</div>
     <div class="stat"><b>${thisYear.length}</b>letti nel ${yr}</div>
     <div class="stat"><b>${thisYear.reduce((a, b) => a + (+b.pages || 0), 0)}</b>pagine lette nel ${yr}</div>
     <div class="stat"><b>${rated.length ? (rated.reduce((a, b) => a + b.rating, 0) / rated.length).toFixed(1) : '—'}</b>voto medio</div>
-    <div class="stat"><b>${all.filter(b => b.status === 'toread').length}</b>da leggere</div>
-    <div class="stat"><b>${all.filter(b => b.status === 'reading').length}</b>in lettura</div></div>
+    <div class="stat"><b>${mine.filter(b => b.status === 'toread').length}</b>da leggere</div>
+    <div class="stat"><b>${mine.filter(b => b.status === 'reading').length}</b>in lettura</div>
+    <div class="stat"><b>${lent.length}</b>prestati</div>
+    <div class="stat"><b>${all.length - mine.length}</b>desiderati</div></div>
     <h3 class="stats-h">Letti per mese nel ${yr} (serve la data “Finito il”)</h3>
     <div class="bars">${perMonth.map(v => `<div style="height:${v / mx * 100}%" title="${v}"></div>`).join('')}</div>
     <div class="bars-l">${MONTHS.map(m => `<span>${m}</span>`).join('')}</div>
-    ${list2('Autori più presenti', topN(all.flatMap(b => b.authors || [])))}
-    ${list2('Scaffali', topN(all.flatMap(b => b.shelves || []), 8))}
-    ${list2('Lingue', topN(all.map(b => b.lang).filter(Boolean)))}`;
+    ${list2('Prestiti', lent.sort((a, b) => (a.loanDate || '').localeCompare(b.loanDate || '')).map(b => [b.title, b.loanTo + (b.loanDate ? ' dal ' + b.loanDate : '')]))}
+    ${list2('Autori più presenti', topN(mine.flatMap(b => b.authors)))}
+    ${list2('Scaffali', topN(mine.flatMap(b => b.shelves), 8))}
+    ${list2('Lingue', topN(mine.map(b => langName(b.lang)).filter(Boolean)))}`;
   $('#dlg-stats').showModal();
 };
+
+/* ---------- promemoria di backup (solo senza sincronizzazione) ---------- */
+function checkBackup() {
+  const n = live().length, days = cfg.lastBackup ? Math.floor((Date.now() - Date.parse(cfg.lastBackup)) / 864e5) : null;
+  const due = n >= 5 && !(cfg.token && cfg.gist) && (days === null || days >= 30) && !(cfg.snooze && Date.parse(cfg.snooze) > Date.now());
+  $('#banner').hidden = !due;
+  if (due) $('#banner-t').textContent = days === null ? `Non hai ancora salvato una copia dei tuoi ${n} libri.` : `Ultima copia di sicurezza ${days} giorni fa.`;
+}
+$('#banner-go').onclick = exportJSON;
+$('#banner-x').onclick = () => { cfg.snooze = new Date(Date.now() + 7 * 864e5).toISOString(); saveCfg(); checkBackup(); };
+
+/* ---------- più schede aperte: si aggiornano a vicenda ---------- */
+addEventListener('storage', e => {
+  if (e.key === KEY) { try { books = cleanAll(JSON.parse(e.newValue || '[]')); render(); } catch {} }
+  if (e.key === CFG) cfg = { ...cfg, ...load(CFG, {}) };
+});
 
 render();
 if (cfg.token && cfg.gist) sync().catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
-$('#btn-gkey').onclick = () => { cfg.gkey = $('#s-gkey').value.trim(); localStorage.setItem(CFG, JSON.stringify(cfg)); toast(cfg.gkey ? 'Chiave salvata' : 'Chiave rimossa'); };

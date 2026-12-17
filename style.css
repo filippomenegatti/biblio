@@ -39,7 +39,8 @@ dialog::backdrop{background:#000b}
 .results img,.results .ph{width:48px;height:72px;object-fit:cover;border-radius:6px;background:#2a2420;flex:none}
 .results .t{font-weight:600}.results .s{color:var(--mut);font-size:.82rem}
 #video{width:100%;border-radius:12px;background:#000;max-height:50vh}
-.toast{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--fg);color:#111;padding:10px 16px;border-radius:99px;z-index:50;font-size:.9rem}
+.toast{position:fixed;inset:auto;bottom:calc(20px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);margin:0;border:0;background:var(--fg);color:#111;padding:10px 16px;border-radius:99px;z-index:50;font-size:.9rem;max-width:92vw;display:flex;gap:10px;align-items:center}
+.toast button{padding:3px 10px;background:transparent;border-color:#0004;color:inherit;font-weight:600}
 code{background:var(--card);padding:1px 5px;border-radius:5px}
 
 .book.sel{outline:3px solid var(--acc)}.book.sel::after{content:"✓";position:absolute;top:6px;right:8px;background:var(--acc);color:#1a1405;border-radius:99px;width:22px;height:22px;display:flex;align-items:center;justify-content:center;font-weight:700;z-index:2}
@@ -59,3 +60,18 @@ code{background:var(--card);padding:1px 5px;border-radius:5px}
 .q-x{margin-left:auto;align-self:center}
 [hidden]{display:none!important}
 .top button{white-space:nowrap;padding:8px 10px}#count{white-space:nowrap}@media(max-width:430px){#count{display:none}}
+
+.book:focus-visible,.spine:focus-visible,button:focus-visible,.chip:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.badge.wish{background:#6d5a8c}
+.badge.lent{top:auto;bottom:6px;background:var(--red)}
+.spine.lent{opacity:.55;outline:2px dashed var(--red);outline-offset:-3px}
+.spine.wish{opacity:.6}
+.narrow{width:80px}
+.banner{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--card);border:1px solid var(--acc);border-radius:12px;padding:8px 12px;margin-bottom:12px;font-size:.9rem}
+.results li .verdict{font-weight:700;font-size:.95rem}
+.check-yes{border-color:var(--grn)!important}.check-yes .verdict{color:#8cc7b0}
+.check-wish{border-color:#6d5a8c!important}.check-wish .verdict{color:#b9a3db}
+.check-no{border-color:var(--red)!important;cursor:default!important}.check-no .verdict{color:#f08a73}
+.check-no .row{margin-top:6px}
+#trash li{align-items:center;cursor:default}
+.loan label{flex:1 1 140px}
