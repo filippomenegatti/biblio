@@ -130,6 +130,7 @@
       <label class="ghost btn">Importa JSON<input id="imp" type="file" accept="application/json" hidden></label>
     </div>
     <p id="s-msg" class="muted"></p>
+    <p id="s-persist" class="muted"></p>
   </div>
 </dialog>
 
@@ -138,6 +139,7 @@
   <form method="dialog" class="dlg-head"><h2 id="bulk-head">Modifica</h2><button class="ghost" value="x">✕</button></form>
   <form id="bulk-form" class="dlg-body fields">
     <label>Stato<select name="status"><option value="">(non cambiare)</option><option value="toread">Da leggere</option><option value="reading">In lettura</option><option value="read">Letto</option></select></label>
+    <label>Finito il (facoltativo, solo per i libri letti ancora senza data)<input name="finished" type="date"></label>
     <label>Aggiungi agli scaffali (virgola)<input name="addShelves" list="dl-shelves"></label>
     <label>Aggiungi tag (virgola)<input name="addTags" list="dl-tags"></label>
     <label>Togli dagli scaffali (virgola)<input name="delShelves" list="dl-shelves"></label>

@@ -3,18 +3,54 @@ const $ = s => document.querySelector(s);
 const KEY = 'biblio.v1', CFG = 'biblio.cfg';
 const STATUS = { toread: 'Da leggere', reading: 'In lettura', read: 'Letto' };
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-let books = load(KEY, []);           // include tombstone {id, deleted:true, updated}
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const list = s => (s || '').split(',').map(x => x.trim()).filter(Boolean);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const today = () => new Date().toISOString().slice(0, 10);
+
+/* ISBN: valida la cifra di controllo e normalizza a ISBN-13 */
+const digits = s => String(s ?? '').replace(/[-\s]/g, '').toUpperCase();
+const ean = d => { let s = 0; for (let i = 0; i < 12; i++) s += +d[i] * (i % 2 ? 3 : 1); return (10 - s % 10) % 10; };
+function isbn13(s) {
+  const d = digits(s);
+  if (/^97[89]\d{10}$/.test(d)) return ean(d) === +d[12] ? d : '';
+  if (/^\d{9}[\dX]$/.test(d)) {
+    let s10 = 0; for (let i = 0; i < 10; i++) s10 += (d[i] === 'X' ? 10 : +d[i]) * (10 - i);
+    if (s10 % 11) return '';
+    const b = '978' + d.slice(0, 9); return b + ean(b);
+  }
+  return '';
+}
+const isIsbn = s => !!isbn13(s);
+const isbnKey = s => isbn13(s) || digits(s);
+
+/* Normalizza un libro letto da archivio, import o Gist: niente valori che rompono la pagina */
+function clean(b) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
+  const id = String(b.id ?? '').trim() || uid();
+  if (b.deleted) return { ...b, id, deleted: true, updated: String(b.updated || '') };
+  const arr = v => Array.isArray(v) ? [...new Set(v.map(x => String(x ?? '').trim()).filter(Boolean))] : list(typeof v === 'string' ? v : '');
+  return { ...b, id, title: String(b.title ?? '').trim() || 'Senza titolo', authors: arr(b.authors), shelves: arr(b.shelves), tags: arr(b.tags),
+    isbn: b.isbn ? isbnKey(b.isbn) : '', status: b.status in STATUS ? b.status : 'toread',
+    rating: Math.max(0, Math.min(5, Math.round(+b.rating) || 0)), added: String(b.added || ''), updated: String(b.updated || '') };
+}
+const cleanAll = a => { if (!Array.isArray(a)) throw new Error('il file non contiene un elenco di libri'); return a.map(clean).filter(Boolean); };
+
+let books = (() => { try { return cleanAll(load(KEY, [])); } catch { return []; } })();   // include tombstone {id, deleted:true, updated}
 let cfg = load(CFG, { token: '', gist: '', gkey: '' });
 const f = { q: '', status: '', shelf: '', tag: '', sort: 'added' };
 let editing = null;
 let view = load('biblio.view', 'grid'), selecting = false; const sel = new Set();
 
-const save = () => { localStorage.setItem(KEY, JSON.stringify(books)); render(); };
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const live = () => books.filter(b => !b.deleted);
-const list = s => (s || '').split(',').map(x => x.trim()).filter(Boolean);
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2600); }
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(books)); return true; }
+  catch { toast('Spazio del browser esaurito: le modifiche non sono salvate. Esporta un backup JSON.'); return false; }
+}
+const save = () => { persist(); render(); };
+const live = () => books.filter(b => !b.deleted);
+// Inserisce o sostituisce per id: l'oggetto in modifica può essere stato rimpiazzato da una sincronizzazione
+function put(b) { const i = books.findIndex(x => x.id === b.id); if (i >= 0) books[i] = b; else books.push(b); }
 
 /* ---------- libreria ---------- */
 function render() {
@@ -22,6 +58,9 @@ function render() {
   $('#count').textContent = all.length ? `${all.length} libri` : '';
   const shelves = [...new Set(all.flatMap(b => b.shelves || []))].sort();
   const tags = [...new Set(all.flatMap(b => b.tags || []))].sort();
+  // un filtro su uno scaffale o tag che non esiste più resterebbe attivo ma invisibile
+  if (f.shelf && !shelves.includes(f.shelf)) f.shelf = '';
+  if (f.tag && !tags.includes(f.tag)) f.tag = '';
   fillSel('#f-shelf', 'Tutti gli scaffali', shelves, 'shelf');
   fillSel('#f-tag', 'Tutti i tag', tags, 'tag');
   $('#dl-shelves').innerHTML = shelves.map(s => `<option value="${esc(s)}">`).join('');
@@ -41,6 +80,8 @@ function render() {
   }[f.sort];
   r.sort(cmp);
   $('#empty').hidden = r.length > 0;
+  $('#empty').innerHTML = all.length ? 'Nessun libro corrisponde alla ricerca o ai filtri. <button type="button" id="btn-clear" class="ghost">Azzera filtri</button>'
+    : 'Nessun libro. Premi “+ Aggiungi” per cercare per titolo, ISBN o foto.';
   shown = r;
   $('#btn-view').textContent = 'Vista: ' + (view === 'grid' ? 'griglia' : 'scaffale');
   const g = $('#grid');
@@ -52,8 +93,8 @@ function render() {
     g.innerHTML = keys.map(k => `<section class="shelf"><h3>${esc(k)} <span>${groups.get(k).length}</span></h3><div class="plank">${groups.get(k).map(spine).join('')}</div></section>`).join('');
   } else {
     g.className = 'grid';
-    g.innerHTML = r.map(b => `<article class="book ${sel.has(b.id) ? 'sel' : ''}" data-id="${b.id}">
-    <div class="cv">${b.status !== 'toread' ? `<span class="badge ${b.status}">${STATUS[b.status]}</span>` : ''}${esc(b.title)}${b.cover ? `<img loading="lazy" src="${esc(b.cover)}" alt="" onerror="this.remove()">` : ''}</div>
+    g.innerHTML = r.map(b => `<article class="book ${sel.has(b.id) ? 'sel' : ''}" data-id="${esc(b.id)}">
+    <div class="cv">${b.status !== 'toread' ? `<span class="badge ${esc(b.status)}">${esc(STATUS[b.status])}</span>` : ''}${esc(b.title)}${b.cover ? `<img loading="lazy" src="${esc(b.cover)}" alt="" onerror="this.remove()">` : ''}</div>
     <div class="meta"><div class="t">${esc(b.title)}</div><div class="a">${esc((b.authors || []).join(', '))}</div>
     ${b.rating ? `<div class="stars">${'★'.repeat(b.rating)}${'☆'.repeat(5 - b.rating)}</div>` : ''}</div></article>`).join('');
   }
@@ -64,7 +105,7 @@ let shown = [];
 function spine(b) {
   let h = 0; for (const c of b.title) h = (h * 31 + c.charCodeAt(0)) % 360;
   const pg = Math.min(+b.pages || 300, 900), ht = 120 + Math.round(pg / 900 * 70), w = 24 + Math.round(pg / 900 * 24);
-  return `<button class="spine ${b.status} ${sel.has(b.id) ? 'sel' : ''}" data-id="${b.id}" title="${esc(b.title)}" style="height:${ht}px;width:${w}px;background:hsl(${h} 35% 32%)"><span>${esc(b.title)}</span></button>`;
+  return `<button class="spine ${esc(b.status)} ${sel.has(b.id) ? 'sel' : ''}" data-id="${esc(b.id)}" title="${esc(b.title)}" style="height:${ht}px;width:${w}px;background:hsl(${h} 35% 32%)"><span>${esc(b.title)}</span></button>`;
 }
 function fillSel(sel, all, opts, key) {
   const el = $(sel); el.innerHTML = `<option value="">${all}</option>` + opts.map(o => `<option ${f[key] === o ? 'selected' : ''}>${esc(o)}</option>`).join('');
@@ -78,7 +119,11 @@ $('#grid').onclick = e => {
   const a = e.target.closest('.book,.spine'); if (!a) return;
   if (selecting) { sel.has(a.dataset.id) ? sel.delete(a.dataset.id) : sel.add(a.dataset.id); render(); } else openBook(a.dataset.id);
 };
-$('#btn-view').onclick = () => { view = view === 'grid' ? 'shelf' : 'grid'; localStorage.setItem('biblio.view', JSON.stringify(view)); render(); };
+$('#empty').onclick = e => {
+  if (!e.target.closest('#btn-clear')) return;
+  Object.assign(f, { q: '', status: '', shelf: '', tag: '' }); $('#q').value = ''; render();
+};
+$('#btn-view').onclick =() => { view = view === 'grid' ? 'shelf' : 'grid'; localStorage.setItem('biblio.view', JSON.stringify(view)); render(); };
 
 /* ---------- scheda libro ---------- */
 function openBook(id, draft) {
@@ -95,36 +140,35 @@ function openBook(id, draft) {
   $('#dlg-add').close(); $('#dlg-book').showModal();
 }
 $('#book-form').elements.cover.oninput = e => $('#f-cover-img').src = e.target.value;
+// Passando a "Letto" propone la data di oggi nel campo, visibile e cancellabile (prima veniva messa di nascosto al salvataggio)
+$('#book-form').elements.status.onchange = e => { const fin = e.target.form.elements.finished; if (e.target.value === 'read' && !fin.value) fin.value = today(); };
 $('#book-form').onsubmit = e => {
   e.preventDefault();
   const el = e.target.elements, now = new Date().toISOString();
-  const b = Object.assign(editing, {
-    title: el.title.value.trim(), authors: list(el.authors.value), isbn: el.isbn.value.replace(/[-\s]/g, ''),
+  const b = Object.assign({ ...editing }, {
+    title: el.title.value.trim(), authors: list(el.authors.value), isbn: isbnKey(el.isbn.value),
     year: +el.year.value || '', pages: +el.pages.value || '', publisher: el.publisher.value.trim(), lang: el.lang.value.trim(),
     cover: el.cover.value.trim(), status: el.status.value, rating: +el.rating.value, finished: el.finished.value,
     shelves: list(el.shelves.value), tags: list(el.tags.value), notes: el.notes.value, desc: el.desc.value, updated: now
   });
-  if (b.status === 'read' && !b.finished) b.finished = now.slice(0, 10);
-  if (!books.includes(b)) books.push(b);
-  save(); $('#dlg-book').close(); toast('Salvato'); autoSync();
+  put(b); save(); $('#dlg-book').close(); toast('Salvato'); autoSync();
 };
 $('#btn-del').onclick = () => {
   if (!confirm('Eliminare questo libro?')) return;
-  Object.assign(editing, { deleted: true, updated: new Date().toISOString() });
+  put({ ...editing, deleted: true, updated: new Date().toISOString() });
   save(); $('#dlg-book').close(); autoSync();
 };
 
 /* ---------- ricerca ---------- */
-const isIsbn = s => /^(97[89])?\d{9}[\dXx]$/.test(s.replace(/[-\s]/g, ''));
 async function gbSearch(q) {
-  const qq = isIsbn(q) ? 'isbn:' + q.replace(/[-\s]/g, '') : q;
+  const qq = isIsbn(q) ? 'isbn:' + isbn13(q) : q;
   const r = await tfetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(qq)}&maxResults=20&printType=books${cfg.gkey ? '&key=' + encodeURIComponent(cfg.gkey) : ''}`);
   if (r.status === 429) throw new Error('quota giornaliera esaurita: aggiungi una chiave API Google nelle impostazioni (⚙︎)');
   if (!r.ok) throw new Error('errore ' + r.status);
   const j = await r.json();
   return (j.items || []).map(it => {
     const v = it.volumeInfo, ids = v.industryIdentifiers || [];
-    const isbn = (ids.find(i => i.type === 'ISBN_13') || ids.find(i => i.type === 'ISBN_10') || {}).identifier || '';
+    const isbn = isbnKey((ids.find(i => i.type === 'ISBN_13') || ids.find(i => i.type === 'ISBN_10') || {}).identifier || '');
     return { title: [v.title, v.subtitle].filter(Boolean).join(': '), authors: v.authors || [], publisher: v.publisher || '', year: parseInt(v.publishedDate) || '',
       pages: v.pageCount || '', lang: v.language || '', isbn, desc: v.description || '',
       cover: (v.imageLinks?.thumbnail || '').replace('http:', 'https:').replace('&edge=curl', '') || (isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false` : '') };
@@ -132,27 +176,33 @@ async function gbSearch(q) {
 }
 async function olSearch(q) {
   if (isIsbn(q)) {
-    const i = q.replace(/[-\s]/g, '');
+    const i = isbn13(q);
     const r = await tfetch(`https://openlibrary.org/api/books?bibkeys=ISBN:${i}&jscmd=data&format=json`);
+    if (!r.ok) throw new Error('errore ' + r.status);
     const d = (await r.json())['ISBN:' + i];
     if (!d) return olSearch('isbn:' + i);
-    return d ? [{ title: d.title + (d.subtitle ? ': ' + d.subtitle : ''), authors: (d.authors || []).map(a => a.name), publisher: d.publishers?.[0]?.name || '',
-      year: parseInt(d.publish_date) || '', pages: d.number_of_pages || '', lang: '', isbn: i, desc: '', cover: d.cover?.medium || `https://covers.openlibrary.org/b/isbn/${i}-M.jpg?default=false` }] : [];
+    return [{ title: d.title + (d.subtitle ? ': ' + d.subtitle : ''), authors: (d.authors || []).map(a => a.name), publisher: d.publishers?.[0]?.name || '',
+      year: parseInt(d.publish_date) || '', pages: d.number_of_pages || '', lang: '', isbn: i, desc: '', cover: d.cover?.medium || `https://covers.openlibrary.org/b/isbn/${i}-M.jpg?default=false` }];
   }
   const r = await tfetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=15&fields=title,author_name,first_publish_year,isbn,cover_i,publisher,number_of_pages_median,language`);
+  if (!r.ok) throw new Error('errore ' + r.status);
   return ((await r.json()).docs || []).map(d => ({ title: d.title, authors: d.author_name || [], publisher: d.publisher?.[0] || '', year: d.first_publish_year || '',
-    pages: d.number_of_pages_median || '', lang: d.language?.[0] || '', isbn: (d.isbn || []).find(x => x.length === 13) || d.isbn?.[0] || '', desc: '',
+    pages: d.number_of_pages_median || '', lang: d.language?.[0] || '', isbn: isbnKey((d.isbn || []).find(x => x.length === 13) || d.isbn?.[0] || ''), desc: '',
     cover: d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : '' }));
 }
 const tfetch = (u, ms = 8000) => fetch(u, { signal: AbortSignal.timeout(ms) });
-let found = [];
+let found = [], searchGen = 0;
+// Ogni nuova ricerca (o cambio di modalità) invalida le precedenti: le loro risposte tardive vengono scartate
+const cancelSearch = () => ++searchGen;
 async function doSearch(q) {
-  q = q.trim(); if (!q) return;
+  q = q.trim(); if (!q) return false;
+  const gen = ++searchGen, res = [];
   $('#search-q').value = q; $('#add-msg').textContent = 'Cerco…'; $('#results').innerHTML = '';
-  const errs = [], seen = new Set(); found = [];
+  const errs = [], seen = new Set(); found = res;
   const run = (n, fn) => fn(q).catch(e => { errs.push(`${n}: ${e.name === 'TimeoutError' ? 'timeout' : e.message}`); return []; })
-    .then(r => { for (const x of r) { const k = x.isbn || x.title + x.publisher + x.year; if (!seen.has(k)) { seen.add(k); found.push(x); } } show(false); });
+    .then(r => { if (gen !== searchGen) return; for (const x of r) { const k = x.isbn || x.title + x.publisher + x.year; if (!seen.has(k)) { seen.add(k); res.push(x); } } show(false); });
   const show = done => {
+    if (gen !== searchGen) return;
     $('#add-msg').textContent = found.length ? 'Scegli l’edizione da aggiungere:' + (done ? '' : ' (altre fonti in caricamento…)')
       : done ? 'Nessun risultato' + (errs.length ? ' (' + errs.join('; ') + ')' : '') + '. Prova con altre parole, l’ISBN, o aggiungi a mano.' : 'Cerco…';
     $('#results').innerHTML = found.map((x, i) => `<li data-i="${i}">${x.cover ? `<img src="${esc(x.cover)}" alt="" onerror="this.outerHTML='<div class=ph></div>'">` : '<div class="ph"></div>'}
@@ -161,12 +211,13 @@ async function doSearch(q) {
   };
   await Promise.all([run('Google Books', gbSearch), run('Open Library', olSearch)]);
   show(true);
+  return gen === searchGen;
 }
 $('#search-form').onsubmit = e => { e.preventDefault(); endBatch(); doSearch($('#search-q').value); };
 $('#results').onclick = e => {
   const li = e.target.closest('li'); if (!li) return;
   const x = found[+li.dataset.i];
-  const dup = live().find(b => x.isbn && b.isbn === x.isbn);
+  const dup = x.isbn && live().find(b => b.isbn && isbnKey(b.isbn) === isbnKey(x.isbn));
   if (dup && !confirm('Hai già questa edizione. Aggiungerla di nuovo?')) return;
   openBook(null, { id: uid(), ...x, status: 'toread', rating: 0, shelves: [], tags: [], added: new Date().toISOString(), updated: new Date().toISOString() });
 };
@@ -175,8 +226,13 @@ $('#dlg-add').addEventListener('close', endBatch);
 $('#btn-manual').onclick = () => openBook(null, { id: uid(), title: '', authors: [], status: 'toread', rating: 0, shelves: [], tags: [], added: new Date().toISOString() });
 
 /* ---------- codice a barre ---------- */
-let stream = null, scanning = false;
-function stopScan() { scanning = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('#video').hidden = true; }
+let stream = null, scanning = false, scanGen = 0;
+// scanGen invalida un avvio ancora in corso: se la finestra si chiude mentre si attende la fotocamera, il flusso viene spento appena arriva
+function stopScan() {
+  scanGen++; scanning = false;
+  if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
+  const v = $('#video'); v.srcObject = null; v.hidden = true;
+}
 let zxingP;
 const loadScript = (src, integrity) => new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous'; s.onload = ok; s.onerror = ko; document.head.append(s); });
 async function detectorFor() {
@@ -200,23 +256,31 @@ async function detectorFor() {
   };
 }
 async function startScan(onCode, hint) {
+  stopScan(); const gen = scanGen, alive = () => gen === scanGen;
   const msg = $('#add-msg'); msg.textContent = 'Avvio fotocamera…';
   try {
     const detect = await detectorFor();
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    if (!alive()) return;
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    if (!alive()) { s.getTracks().forEach(t => t.stop()); return; }
+    stream = s;
     try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
-    const v = $('#video'); v.muted = true; v.srcObject = stream; v.hidden = false; await v.play(); scanning = true;
+    if (!alive()) return;
+    const v = $('#video'); v.muted = true; v.srcObject = stream; v.hidden = false; await v.play();
+    if (!alive()) return;
+    scanning = true;
     const how = 'BarcodeDetector' in window ? 'nativo' : 'ZXing';
     const base = hint + ' (lettore ' + how + ') ';
     msg.textContent = base;
-    while (scanning) {
+    while (scanning && alive()) {
       let code = null;
       try { code = await detect(v); } catch (err) { msg.textContent = 'Errore lettore: ' + err.message; }
-      if (code && isIsbn(code)) { if (onCode(code.replace(/[-\s]/g, '')) === 'stop') return; }
+      if (!alive()) return;
+      if (code && isIsbn(code)) { if (onCode(isbn13(code)) === 'stop') return; }
       else if (code) msg.textContent = base + `Letto ${code}, ma non è un ISBN: cerca il codice che inizia con 978 o 979.`;
       await new Promise(r => setTimeout(r, 200));
     }
-  } catch (e) { stopScan(); msg.textContent = 'Fotocamera non disponibile: ' + e.message; }
+  } catch (e) { if (alive()) { stopScan(); msg.textContent = 'Fotocamera non disponibile: ' + e.message; } }
 }
 $('#btn-scan').onclick = () => { endBatch(); startScan(code => { stopScan(); toast('ISBN ' + code); doSearch(code); return 'stop'; }, 'Inquadra il codice a barre sul retro del libro, ben a fuoco e con buona luce.'); };
 
@@ -228,9 +292,9 @@ const renderQueue = () => {
     <button type="button" class="ghost q-x" data-rm="${i}">✕</button></li>`).join('');
   $('#b-save').textContent = `Aggiungi ${queue.filter(x => !x.loading).length} libri alla libreria`;
 };
-function endBatch() { stopScan(); queue = []; $('#batch-box').hidden = true; }
+function endBatch() { stopScan(); cancelSearch(); queue = []; $('#batch-box').hidden = true; }
 $('#btn-batch').onclick = () => {
-  queue = []; $('#results').innerHTML = ''; $('#batch-box').hidden = false; renderQueue();
+  endBatch(); $('#results').innerHTML = ''; $('#batch-box').hidden = false; renderQueue();
   startScan(async code => {
     if (queue.some(x => x.isbn === code)) return;
     navigator.vibrate?.(80);
@@ -248,9 +312,9 @@ $('#b-save').onclick = () => {
   let n = 0, dup = 0;
   for (const x of queue) {
     if (x.loading) continue;
-    if (live().some(b => b.isbn === x.isbn)) { dup++; continue; }
+    if (live().some(b => b.isbn && isbnKey(b.isbn) === isbnKey(x.isbn))) { dup++; continue; }
     const { loading, ...d } = x;
-    books.push({ id: uid(), ...d, authors: d.authors || [], status: 'toread', rating: 0, shelves, tags, added: now, updated: now }); n++;
+    books.push({ id: uid(), ...d, authors: d.authors || [], status: 'toread', rating: 0, shelves: [...shelves], tags: [...tags], added: now, updated: now }); n++;
   }
   endBatch(); save(); $('#dlg-add').close(); toast(`${n} libri aggiunti` + (dup ? `, ${dup} già presenti` : '')); autoSync();
 };
@@ -258,29 +322,46 @@ $('#b-save').onclick = () => {
 /* ---------- foto copertina (codice a barre, poi OCR) ---------- */
 $('#photo').onchange = async e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return; endBatch();
+  const gen = searchGen, alive = () => gen === searchGen;   // un'altra azione nel frattempo annulla la lettura della foto
   const msg = $('#add-msg'); $('#results').innerHTML = '';
-  const img = new Image(); img.src = URL.createObjectURL(file); await img.decode();
+  const img = new Image(), url = URL.createObjectURL(file);
   try {
-    msg.textContent = 'Cerco un codice a barre nella foto…';
-    const code = await (await detectorFor())(img).catch(() => null);
-    if (code && isIsbn(code)) { toast('ISBN ' + code); return doSearch(code); }
-  } catch (err) { console.warn(err); }
+    img.src = url;
+    try { await img.decode(); }
+    catch { if (alive()) msg.textContent = 'Non riesco ad aprire questa immagine (formato non supportato?). Prova con una foto JPEG o scrivi il titolo.'; return; }
+    try {
+      if (alive()) msg.textContent = 'Cerco un codice a barre nella foto…';
+      const code = await (await detectorFor())(img).catch(() => null);
+      if (!alive()) return;
+      if (code && isIsbn(code)) { toast('ISBN ' + isbn13(code)); return doSearch(isbn13(code)); }
+    } catch (err) { console.warn(err); }
+    await ocr(img, alive, msg);
+  } finally { URL.revokeObjectURL(url); }
+};
+// Cerca un ISBN valido nel testo letto: 978/979 a 13 cifre, oppure un ISBN-10 dopo la scritta "ISBN"
+function isbnInText(t) {
+  for (const m of t.matchAll(/97[89][\d\s-]{10,16}/g)) { const d = m[0].replace(/\D/g, '').slice(0, 13); if (isIsbn(d)) return isbn13(d); }
+  for (const m of t.matchAll(/ISBN[:\s-]*([\dX][\dX\s-]{8,14})/gi)) { const d = m[1].replace(/[^\dX]/gi, '').slice(0, 10); if (isIsbn(d)) return isbn13(d); }
+  return '';
+}
+async function ocr(img, alive, msg) {
   try {
     msg.textContent = 'Leggo il testo della copertina (la prima volta scarica il modello, ~15 MB)…';
     await (window.Tesseract ? 0 : loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', 'sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F'));
+    if (!alive()) return;
     const { data } = await Tesseract.recognize(downscale(img), 'ita+eng');
-    const isbn = (data.text.match(/97[89][\d\s-]{10,16}/) || [])[0];
-    if (isbn && isIsbn(isbn)) return doSearch(isbn);
+    if (!alive()) return;
+    const isbn = isbnInText(data.text);
+    if (isbn) return doSearch(isbn);
     const lines = data.lines.filter(l => l.confidence > 55 && /[a-zà-ù]{3,}/i.test(l.text))
       .map(l => ({ t: l.text.replace(/[^\p{L}\p{N}' ]/gu, ' ').replace(/\s+/g, ' ').trim(), h: l.bbox.y1 - l.bbox.y0 }))
       .filter(l => l.t.length > 2).sort((a, b) => b.h - a.h).slice(0, 3);
     if (!lines.length) { msg.textContent = 'Non riesco a leggere il testo. Prova con una foto più nitida o scrivi il titolo.'; return; }
     const q = lines.map(l => l.t).join(' ').slice(0, 80);
     $('#search-q').value = q; toast('Letto: ' + q);
-    await doSearch(q);
-    $('#add-msg').textContent = 'Testo letto dalla foto: “' + q + '”. Se non trovi il libro correggi la ricerca. Scegli l’edizione:';
-  } catch (err) { msg.textContent = 'Lettura foto non riuscita (serve connessione): ' + err.message; }
-};
+    if (await doSearch(q)) $('#add-msg').textContent = 'Testo letto dalla foto: “' + q + '”. Se non trovi il libro correggi la ricerca. Scegli l’edizione:';
+  } catch (err) { if (alive()) msg.textContent = 'Lettura foto non riuscita (serve connessione): ' + err.message; }
+}
 function downscale(img, max = 1600) {
   const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
   const c = document.createElement('canvas'); c.width = img.naturalWidth * s; c.height = img.naturalHeight * s;
@@ -288,30 +369,48 @@ function downscale(img, max = 1600) {
 }
 
 /* ---------- impostazioni, import/export, sync ---------- */
-$('#btn-sync').onclick = () => { $('#s-token').value = cfg.token; $('#s-gkey').value = cfg.gkey || ''; $('#s-gist').value = cfg.gist; $('#s-msg').textContent = ''; $('#dlg-set').showModal(); };
+$('#btn-sync').onclick = async () => {
+  $('#s-token').value = cfg.token; $('#s-gkey').value = cfg.gkey || ''; $('#s-gist').value = cfg.gist; $('#s-msg').textContent = ''; $('#s-persist').textContent = '';
+  $('#dlg-set').showModal();
+  const p = await navigator.storage?.persisted?.().catch(() => null);
+  if (p === false) $('#s-persist').textContent = 'Attenzione: il browser può cancellare questi dati se non usi Biblio per un po’ (soprattutto Safari su iPhone). Installala nella schermata Home, sincronizzala o esporta un backup ogni tanto.';
+};
 $('#btn-export').onclick = () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(books, null, 1)], { type: 'application/json' }));
   a.download = `biblio-${new Date().toISOString().slice(0, 10)}.json`; a.click();
 };
 $('#imp').onchange = async e => {
-  try { merge(JSON.parse(await e.target.files[0].text())); save(); $('#s-msg').textContent = 'Importato.'; } catch { $('#s-msg').textContent = 'File non valido.'; }
-  e.target.value = '';
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  try {
+    const items = cleanAll(JSON.parse(await file.text()));
+    const n = merge(items); save(); autoSync();
+    $('#s-msg').textContent = `Importato: ${items.length} voci lette, ${n} aggiunte o aggiornate.`;
+  } catch (err) { $('#s-msg').textContent = 'File non valido: ' + (err instanceof SyntaxError ? 'non è un JSON' : err.message); }
 };
+// Unisce per id tenendo la versione modificata più di recente; restituisce quante voci sono cambiate
 function merge(remote) {
-  const m = new Map(books.map(b => [b.id, b]));
-  for (const r of remote) { const l = m.get(r.id); if (!l || (r.updated || '') > (l.updated || '')) m.set(r.id, r); }
+  const m = new Map(books.map(b => [b.id, b])); let n = 0;
+  for (const r of cleanAll(remote)) { const l = m.get(r.id); if (!l || r.updated > (l.updated || '')) { m.set(r.id, r); n++; } }
   books = [...m.values()];
+  return n;
 }
 async function gh(path, opt = {}) {
   const r = await fetch('https://api.github.com' + path, { ...opt, headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' } });
   if (!r.ok) throw new Error('GitHub ' + r.status); return r.json();
 }
-async function sync() {
+// Una sola sincronizzazione alla volta: una richiesta arrivata durante quella in corso la fa ripetere subito dopo
+let syncing = null, syncAgain = false;
+function sync() {
+  if (syncing) { syncAgain = true; return syncing; }
+  syncing = (async () => { try { do { syncAgain = false; await syncOnce(); } while (syncAgain); } finally { syncing = null; } })();
+  return syncing;
+}
+async function syncOnce() {
   if (!cfg.token) throw new Error('Inserisci il token');
   if (cfg.gist) {
     const g = await gh('/gists/' + cfg.gist), file = g.files['biblio.json'];
     if (file) merge(JSON.parse(file.truncated ? await (await fetch(file.raw_url)).text() : file.content));
-    localStorage.setItem(KEY, JSON.stringify(books));
+    persist();
     await gh('/gists/' + cfg.gist, { method: 'PATCH', body: JSON.stringify({ files: { 'biblio.json': { content: JSON.stringify(books) } } }) });
   } else {
     const g = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: 'Biblio – dati libreria', public: false, files: { 'biblio.json': { content: JSON.stringify(books) } } }) });
@@ -339,7 +438,9 @@ $('#bulk-form').onsubmit = e => {
   e.preventDefault(); const el = e.target.elements, now = new Date().toISOString();
   const addS = list(el.addShelves.value), addT = list(el.addTags.value), delS = list(el.delShelves.value), delT = list(el.delTags.value);
   for (const b of books) if (sel.has(b.id) && !b.deleted) {
-    if (el.status.value) { b.status = el.status.value; if (b.status === 'read' && !b.finished) b.finished = now.slice(0, 10); }
+    if (el.status.value) b.status = el.status.value;
+    // la data di fine lettura si mette solo se indicata: segnare come letti libri già in casa non deve gonfiare le statistiche dell'anno
+    if (el.finished.value && b.status === 'read' && !b.finished) b.finished = el.finished.value;
     b.shelves = [...new Set([...(b.shelves || []), ...addS])].filter(x => !delS.includes(x));
     b.tags = [...new Set([...(b.tags || []), ...addT])].filter(x => !delT.includes(x));
     b.updated = now;
@@ -380,5 +481,6 @@ $('#btn-stats').onclick = () => {
 
 render();
 if (cfg.token && cfg.gist) sync().catch(() => {});
+navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 $('#btn-gkey').onclick = () => { cfg.gkey = $('#s-gkey').value.trim(); localStorage.setItem(CFG, JSON.stringify(cfg)); toast(cfg.gkey ? 'Chiave salvata' : 'Chiave rimossa'); };
