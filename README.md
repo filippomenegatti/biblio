@@ -9,7 +9,7 @@ Catalogo personale della libreria, PWA statica (nessun server, nessuna build).
 - Filtri, ricerca che ignora gli accenti, ordinamenti, vista a griglia o a scaffale, modifica in blocco
 - Cestino con ripristino e "Annulla" dopo l'eliminazione
 - Riepilogo con letture dell'anno, prestiti, autori, scaffali e lingue
-- Dati nel browser; sincronizzazione opzionale su un Gist privato GitHub; backup JSON, export CSV, import da CSV o da Goodreads; promemoria di backup
+- Dati nel browser; sincronizzazione opzionale su un Gist privato GitHub; backup JSON (all'importazione scegli se ripristinarlo o unirlo ai dati attuali), export CSV, import da CSV o da Goodreads; promemoria di backup
 
 Struttura: `core.js` contiene la logica senza interfaccia (ISBN, normalizzazione, unione dei dati, CSV), `app.js` l'interfaccia.
 
