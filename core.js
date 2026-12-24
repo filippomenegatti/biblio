@@ -81,6 +81,26 @@ function mergeLists(local, remote) {
   for (const r of cleanAll(remote)) { const l = m.get(r.id); if (!l || r.updated > (l.updated || '')) { m.set(r.id, r); changed++; } }
   return { books: [...m.values()], changed };
 }
+/* ---------- ripristino: la libreria torna com'era nel backup ---------- */
+// Ciò che cambia riceve una data nuova: con quella del backup, alla prima sincronizzazione vincerebbero di nuovo le versioni successive.
+// I libri che nel backup non ci sono finiscono nel cestino, da cui si possono recuperare.
+function restoreLists(local, backup, now = new Date().toISOString()) {
+  const m = new Map(local.map(b => [b.id, b])), want = new Map(cleanAll(backup).map(b => [b.id, b]));
+  const stamp = b => { const t = Date.parse(b?.updated); return t >= Date.parse(now) ? new Date(t + 1).toISOString() : now; };
+  const content = b => JSON.stringify(Object.entries(b).filter(([k]) => k !== 'updated').sort());
+  let restored = 0, trashed = 0, changed = 0;
+  for (const l of local) { const b = want.get(l.id); if (!l.deleted && (!b || b.purged)) { m.set(l.id, { ...l, deleted: true, updated: stamp(l) }); trashed++; changed++; } }
+  for (const b of want.values()) {
+    const l = m.get(b.id);
+    if (b.purged) { if (!l) m.set(b.id, b); continue; }
+    if (l && content(l) === content(b)) continue;
+    m.set(b.id, { ...b, updated: stamp(l) }); changed++;
+    if (!b.deleted) restored++; else if (!l || !l.deleted || l.purged) trashed++; // torna nel cestino, anche se era stato svuotato
+  }
+  return { books: [...m.values()], restored, trashed, changed };
+}
+// Il ripristino toglie ciò che nel file non c'è: un elenco vuoto o con voci non riconosciute si può solo unire
+const isBackup = a => Array.isArray(a) && a.length > 0 && a.every(b => b && typeof b === 'object' && typeof b.id === 'string' && b.id.trim() && (b.deleted || typeof b.title === 'string'));
 // svuota un libro eliminato lasciando solo il segno dell'eliminazione (serve alla sincronizzazione)
 const purgeFields = (b, now = new Date().toISOString()) => ({ id: b.id, title: '', deleted: true, purged: true, updated: now });
 
@@ -145,4 +165,4 @@ function fromCSV(text) {
 }
 
 if (typeof module !== 'undefined') module.exports = { STATUS, uid, list, esc, fold, digits, isbn13, isIsbn, isbnKey, isbnInText, normLang, langName, hdCover,
-  clean, cleanAll, mergeLists, purgeFields, parseCSV, toCSV, fromCSV, CSV_COLS };
+  clean, cleanAll, mergeLists, restoreLists, isBackup, purgeFields, parseCSV, toCSV, fromCSV, CSV_COLS };

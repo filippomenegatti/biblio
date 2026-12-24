@@ -149,6 +149,11 @@
       <button id="btn-trash" class="ghost">Cestino</button>
     </div>
     <p class="muted">Il JSON è il backup completo. Il CSV si apre con Excel o Fogli Google. Puoi importare anche l’esportazione di Goodreads (My Books → Import and export → Export Library): vengono aggiunti solo i libri che non hai già.</p>
+    <div id="imp-box" class="fields" hidden>
+      <p id="imp-info"></p>
+      <p class="muted"><b>Ripristina</b> riporta la libreria com’era nel backup: i libri aggiunti dopo vanno nel cestino. <b>Unisci</b> tiene la versione più recente di ogni libro: quelli modificati o eliminati dopo il backup restano come sono ora.</p>
+      <div class="row"><button type="button" id="imp-restore" class="primary">Ripristina</button><button type="button" id="imp-merge" class="ghost">Unisci</button><button type="button" id="imp-cancel" class="ghost">Annulla</button></div>
+    </div>
     <p id="s-msg" class="muted" aria-live="polite"></p>
     <p id="s-persist" class="muted"></p>
   </div>

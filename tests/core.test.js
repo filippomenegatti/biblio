@@ -78,3 +78,40 @@ test('copertine più grandi e lingue', () => {
   assert.equal(c.langName('it'), 'Italiano');
   assert.equal(c.fold('Perché Città'), 'perche citta');
 });
+
+test('ripristino: la libreria torna come nel backup e regge alla sincronizzazione', () => {
+  const backup = [{ id: 'a', title: 'A', notes: 'preziose', updated: '2026-01-01' }, { id: 'p', title: 'P', updated: '2026-01-01' }, { id: 'u', title: 'Uguale', updated: '2026-01-01' }];
+  const later = c.cleanAll([{ id: 'a', title: 'A', notes: '', updated: '2026-02-01' }, c.purgeFields({ id: 'p' }, '2026-02-01'), { id: 'u', title: 'Uguale', updated: '2026-02-01' }, { id: 'n', title: 'Nuovo', updated: '2026-02-01' }]);
+  const now = '2026-03-01T10:00:00.000Z', r = c.restoreLists(later, backup, now);
+  assert.deepEqual([r.restored, r.trashed], [2, 1]);
+  // l'altro dispositivo ha ancora le versioni successive al backup: non devono vincere
+  const t = Object.fromEntries(c.mergeLists(r.books, later).books.map(b => [b.id, b]));
+  assert.equal(t.a.notes, 'preziose');
+  assert.deepEqual([t.p.title, t.p.deleted, t.p.purged], ['P', false, undefined], 'torna anche un libro eliminato definitivamente');
+  assert.deepEqual([t.n.deleted, t.n.title], [true, 'Nuovo'], 'aggiunto dopo: nel cestino, non perso');
+  assert.equal(t.u.updated, '2026-02-01', 'se è uguale non si tocca');
+});
+
+test('ripristino: il cestino svuotato per errore torna, anche se è l’unica differenza', () => {
+  const live = { id: 'a', title: 'A', updated: '2026-01-01' }, trash = { id: 't', title: 'T', deleted: true, updated: '2026-01-01' };
+  const r = c.restoreLists(c.cleanAll([live, c.purgeFields({ id: 't' }, '2026-02-01')]), [live, trash], '2026-03-01T10:00:00.000Z');
+  assert.deepEqual([r.restored, r.trashed, r.changed], [0, 1, 1]);
+  assert.deepEqual(r.books.map(b => [b.id, b.title, b.deleted, b.purged]), [['a', 'A', false, undefined], ['t', 'T', true, undefined]]);
+  assert.equal(c.restoreLists(r.books, [live, trash]).changed, 0);
+});
+
+test('ripristino: solo con un backup completo', () => {
+  assert.ok(c.isBackup([{ id: 'a', title: 'A' }, c.purgeFields({ id: 'b' })]));
+  assert.ok(c.isBackup(JSON.parse(JSON.stringify(c.cleanAll([{ title: 'Senza id' }])))));
+  for (const x of [[], [1, 2], [{ x: 1 }], [{ id: 'a', title: 'A' }, null], [{ id: 'a' }], { a: 1 }]) assert.ok(!c.isBackup(x), JSON.stringify(x));
+});
+
+test('ripristino: libri già eliminati nel backup e orologi avanti', () => {
+  const live = c.cleanAll([{ id: 'a', title: 'A', updated: '2026-02-01' }, { id: 'b', title: 'B', updated: '2026-02-01' }, { id: 'f', title: 'Futuro', updated: '2030-01-01T00:00:00.000Z' }]);
+  const r = c.restoreLists(live, [{ id: 'a', title: 'A', deleted: true }, c.purgeFields({ id: 'b' }, '2026-01-01'), { id: 'f', title: 'F' }], '2026-03-01T10:00:00.000Z');
+  const t = Object.fromEntries(r.books.map(b => [b.id, b]));
+  assert.deepEqual([r.restored, r.trashed], [1, 2]);
+  assert.equal(t.a.deleted, true);
+  assert.deepEqual([t.b.deleted, t.b.title], [true, 'B'], 'resta recuperabile dal cestino');
+  assert.equal(t.f.updated, '2030-01-01T00:00:00.001Z');
+});

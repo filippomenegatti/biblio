@@ -440,6 +440,7 @@ function addChecked(status) {
 $('#btn-sync').onclick = async () => {
   $('#s-token').value = cfg.token; $('#s-gkey').value = cfg.gkey || ''; $('#s-gist').value = cfg.gist; $('#s-msg').textContent = ''; $('#s-persist').textContent = '';
   $('#btn-trash').textContent = `Cestino (${trashed().length})`;
+  askImport(null);
   $('#dlg-set').showModal();
   const p = await navigator.storage?.persisted?.().catch(() => null);
   if (p === false) $('#s-persist').textContent = 'Attenzione: il browser può cancellare questi dati se non usi Biblio per un po’ (soprattutto Safari su iPhone). Installala nella schermata Home, sincronizzala o esporta un backup ogni tanto.';
@@ -454,8 +455,46 @@ const stampName = ext => `biblio-${today()}.${ext}`;
 const exportJSON = () => download(stampName('json'), JSON.stringify(books, null, 1), 'application/json');
 $('#btn-export').onclick = exportJSON;
 $('#btn-csv').onclick = () => download(stampName('csv'), toCSV(live().sort(CMP.title)), 'text/csv;charset=utf-8');
+// Un backup JSON si può unire o ripristinare: si sceglie dopo aver visto che cosa contiene
+let pendingImp = null;
+function askImport(items, complete) {
+  pendingImp = items; $('#imp-box').hidden = !items; if (!items) return;
+  const n = items.filter(b => !b.deleted).length;
+  $('#imp-restore').disabled = !complete;
+  $('#imp-info').textContent = complete ? `Il backup contiene ${n} libri. Che cosa vuoi fare?` : `Questo file non è un backup completo di Biblio (libri riconosciuti: ${n}): si può solo unire.`;
+  $('#s-msg').textContent = ''; $('#imp-box').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+$('#imp-cancel').onclick = () => askImport(null);
+$('#imp-merge').onclick = () => {
+  const items = pendingImp; if (!items) return;
+  const n = merge(items); askImport(null); save(); autoSync();
+  $('#s-msg').textContent = `Importato: ${items.length} voci lette, ${n} aggiunte o aggiornate.`;
+};
+$('#imp-restore').onclick = async () => {
+  const items = pendingImp; if (!items) return;
+  // Prima si scaricano le modifiche fatte altrove: se il ripristino non le conosce, alla sincronizzazione successiva vincerebbero loro
+  const linked = !!(cfg.token && cfg.gist); let fresh = true;
+  if (linked) {
+    const btns = document.querySelectorAll('#imp-box button'); btns.forEach(b => { b.disabled = true; });
+    $('#s-msg').textContent = 'Scarico le ultime modifiche…';
+    fresh = await Promise.race([sync().then(() => true, () => false), new Promise(r => setTimeout(r, 15000, false))]);
+    const same = pendingImp === items; // durante l'attesa si può aver scelto un altro file, magari non ripristinabile
+    btns.forEach(b => { if (same || b.id !== 'imp-restore') b.disabled = false; });
+    if (!same) return;
+    $('#s-msg').textContent = ''; if (!$('#dlg-set').open) return;
+  }
+  const r = restoreLists(books, items), stale = 'Non riesco a scaricare le ultime modifiche dal Gist: quelle fatte su altri dispositivi potrebbero prevalere sul backup.';
+  if (!r.changed) { askImport(null); $('#s-msg').textContent = 'La libreria è già uguale al backup.' + (fresh ? '' : ' ' + stale); return; }
+  if (!confirm(`Riportare la libreria com’era nel backup${linked && fresh ? ', anche sugli altri dispositivi sincronizzati' : ''}?\nLibri ripristinati: ${r.restored}. Libri messi nel cestino: ${r.trashed}.${fresh ? '' : '\n\n' + stale}`)) return;
+  const before = books; books = r.books;
+  if (!persist()) { books = before; $('#s-msg').textContent = 'Backup non ripristinato: lo spazio del browser è esaurito. La libreria non è cambiata.'; return; }
+  askImport(null); render(); autoSync();
+  $('#btn-trash').textContent = `Cestino (${trashed().length})`;
+  $('#s-msg').textContent = `Backup ripristinato: ${r.restored} libri ripristinati, ${r.trashed} messi nel cestino.`;
+};
 $('#imp').onchange = async e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  askImport(null);
   try {
     const text = await file.text();
     if (/\.csv$/i.test(file.name) || !/^\s*[[{]/.test(text)) {
@@ -471,11 +510,7 @@ $('#imp').onchange = async e => {
       }
       save(); autoSync();
       $('#s-msg').textContent = `CSV: ${items.length} libri letti, ${n} aggiunti, ${items.length - n} già presenti.`;
-    } else {
-      const items = cleanAll(JSON.parse(text));
-      const n = merge(items); save(); autoSync();
-      $('#s-msg').textContent = `Importato: ${items.length} voci lette, ${n} aggiunte o aggiornate.`;
-    }
+    } else { const data = JSON.parse(text); askImport(cleanAll(data), isBackup(data)); }
   } catch (err) { $('#s-msg').textContent = 'File non valido: ' + (err instanceof SyntaxError ? 'non è un JSON' : err.message); }
 };
 function merge(remote) { const r = mergeLists(books, remote); books = r.books; return r.changed; }
