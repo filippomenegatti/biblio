@@ -6,7 +6,11 @@ const STATUS = { toread: 'Da leggere', reading: 'In lettura', read: 'Letto', wis
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const list = s => String(s ?? '').split(',').map(x => x.trim()).filter(Boolean);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const today = () => new Date().toISOString().slice(0, 10);
+// Giorno secondo l'orologio del dispositivo: toISOString() è in UTC e tra mezzanotte e le due darebbe il giorno prima
+const isoDay = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+const today = () => isoDay(new Date());
+// Da data e ora salvate (UTC) al giorno locale. La mezzanotte UTC esatta viene dagli import, dove conta solo la data
+const localDay = s => { s = String(s ?? ''); return !s.includes('T') || s.endsWith('T00:00:00.000Z') || isNaN(Date.parse(s)) ? s.slice(0, 10) : isoDay(new Date(s)); };
 // minuscolo e senza accenti: "Perché" trova "perche"
 const fold = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -126,7 +130,7 @@ const CSV_COLS = [['title', 'Titolo'], ['authors', 'Autori'], ['isbn', 'ISBN'], 
   ['added', 'Aggiunto il'], ['id', 'ID']];
 function toCSV(books) {
   const cell = v => { const s = String(v ?? ''); return /[";\n\r,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const val = (b, k) => Array.isArray(b[k]) ? b[k].join(', ') : k === 'status' ? STATUS[b[k]] : k === 'added' ? String(b.added || '').slice(0, 10) : b[k] || '';
+  const val = (b, k) => Array.isArray(b[k]) ? b[k].join(', ') : k === 'status' ? STATUS[b[k]] : k === 'added' ? localDay(b.added) : b[k] || '';
   return '\uFEFF' + [CSV_COLS.map(c => c[1]), ...books.map(b => CSV_COLS.map(([k]) => val(b, k)))].map(r => r.map(cell).join(';')).join('\r\n');
 }
 // Importa un CSV di Biblio o l'esportazione di Goodreads ("My Books" → Export)
@@ -164,5 +168,5 @@ function fromCSV(text) {
   }).filter(b => b && b.title !== 'Senza titolo');
 }
 
-if (typeof module !== 'undefined') module.exports = { STATUS, uid, list, esc, fold, digits, isbn13, isIsbn, isbnKey, isbnInText, normLang, langName, hdCover,
+if (typeof module !== 'undefined') module.exports = { STATUS, uid, today, localDay, list, esc, fold, digits, isbn13, isIsbn, isbnKey, isbnInText, normLang, langName, hdCover,
   clean, cleanAll, mergeLists, restoreLists, isBackup, purgeFields, parseCSV, toCSV, fromCSV, CSV_COLS };

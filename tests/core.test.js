@@ -115,3 +115,21 @@ test('ripristino: libri già eliminati nel backup e orologi avanti', () => {
   assert.deepEqual([t.b.deleted, t.b.title], [true, 'B'], 'resta recuperabile dal cestino');
   assert.equal(t.f.updated, '2030-01-01T00:00:00.001Z');
 });
+
+test('giorno locale: tra mezzanotte e le due non risulta il giorno prima', () => {
+  const tz = process.env.TZ, D = Date;
+  try {
+    process.env.TZ = 'Europe/Rome';
+    for (const [utc, day] of [['2026-07-14T22:30:00.000Z', '2026-07-15'], ['2026-12-31T23:30:00.000Z', '2027-01-01'], ['2026-12-31T22:30:00.000Z', '2026-12-31']]) {
+      global.Date = class extends D { constructor(...a) { super(...(a.length ? a : [utc])); } };
+      assert.equal(c.today(), day);
+      assert.equal(c.localDay(utc), day);
+    }
+    global.Date = D;
+    process.env.TZ = 'America/New_York';
+    assert.equal(c.localDay('2020-03-05T00:00:00.000Z'), '2020-03-05', 'data importata: resta il giorno scritto nel file');
+    assert.equal(c.localDay('2020-03-05'), '2020-03-05');
+    assert.equal(c.localDay(''), '');
+    assert.equal(c.localDay(undefined), '');
+  } finally { global.Date = D; if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+});
