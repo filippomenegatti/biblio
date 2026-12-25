@@ -1,4 +1,4 @@
-const CACHE = 'biblio-v12';
+const CACHE = 'biblio-v13';
 const ASSETS = ['./', 'index.html', 'style.css', 'core.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS))); self.skipWaiting(); });
 // Le cache sono in comune con le altre app su filippomenegatti.github.io: si eliminano solo le vecchie di Biblio

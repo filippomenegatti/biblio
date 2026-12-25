@@ -518,7 +518,7 @@ function merge(remote) { const r = mergeLists(books, remote); books = r.books; r
 const trashed = () => books.filter(b => b.deleted && !b.purged && b.title).sort((a, b) => b.updated.localeCompare(a.updated));
 function renderTrash() {
   const t = trashed();
-  $('#trash').innerHTML = t.length ? t.map(b => `<li><div class="grow"><div class="t">${esc(b.title)}</div><div class="s">${esc(b.authors.join(', '))} · eliminato il ${esc(b.updated.slice(0, 10))}</div></div>
+  $('#trash').innerHTML = t.length ? t.map(b => `<li><div class="grow"><div class="t">${esc(b.title)}</div><div class="s">${esc(b.authors.join(', '))} · eliminato il ${esc(localDay(b.updated))}</div></div>
     <button type="button" class="ghost" data-restore="${esc(b.id)}">Ripristina</button></li>`).join('') : '<li class="muted">Il cestino è vuoto.</li>';
   $('#trash-empty').disabled = !t.length;
   $('#btn-trash').textContent = `Cestino (${t.length})`;
