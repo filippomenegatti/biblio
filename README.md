@@ -15,3 +15,6 @@ Struttura: `core.js` contiene la logica senza interfaccia (ISBN, normalizzazione
 
 Per provarla in locale: `python3 -m http.server` e apri http://localhost:8000
 Test della logica: `node --test`
+
+## Licenza
+[MIT](LICENSE)
